@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface SanitizedNotificationDao {
@@ -15,6 +16,9 @@ interface SanitizedNotificationDao {
 
     @Query("SELECT * FROM sanitized_notifications ORDER BY receivedAt DESC")
     suspend fun getAll(): List<SanitizedNotificationEntity>
+
+    @Query("SELECT * FROM sanitized_notifications ORDER BY receivedAt DESC")
+    fun observeAll(): Flow<List<SanitizedNotificationEntity>>
 
     @Query("SELECT * FROM sanitized_notifications WHERE id = :id")
     suspend fun getById(id: String): SanitizedNotificationEntity?
@@ -42,6 +46,12 @@ interface TransactionDao {
 
     @Query("SELECT * FROM transactions ORDER BY transactionId ASC")
     suspend fun getAll(): List<TransactionEntity>
+
+    @Query("SELECT * FROM transactions ORDER BY rowid DESC")
+    fun observeAll(): Flow<List<TransactionEntity>>
+
+    @Query("UPDATE transactions SET anomalyStatus = :anomalyStatus WHERE id = :id")
+    suspend fun updateAnomalyStatus(id: String, anomalyStatus: String)
 
     @Query("SELECT * FROM transactions WHERE id = :id")
     suspend fun getById(id: String): TransactionEntity?
