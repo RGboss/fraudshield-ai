@@ -1,0 +1,38 @@
+# Environment / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+service-account*.json
+google-services.json
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Databases / local data
+*.db
+*.sqlite
+*.sqlite3
+
+# Android
+*.apk
+*.aab
+android-app/.gradle/
+android-app/app/build/
+android-app/build/
+local.properties
+
+# Logs / OS
+*.log
+.DS_Store
+Thumbs.db
