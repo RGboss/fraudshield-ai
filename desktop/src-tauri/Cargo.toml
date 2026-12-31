@@ -1,0 +1,17 @@
+[package]
+name = "fraudshield-desktop"
+version = "0.1.0"
+description = "FraudShield AI Windows desktop wrapper"
+authors = ["FraudShield AI"]
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+name = "fraudshield_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
