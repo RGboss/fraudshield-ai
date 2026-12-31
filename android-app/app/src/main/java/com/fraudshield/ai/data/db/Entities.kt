@@ -22,7 +22,18 @@ data class TransactionEntity(
     val status: String,
     val lifecycle: String,
     val anomalyStatus: String,
-)
+    val direction: String = "debit",
+    val syncStatus: String = SyncStatus.PENDING,
+    val merchant: String? = null,
+    val category: String? = null,
+    val transactionAt: Long = 0L,
+) {
+    object SyncStatus {
+        const val PENDING = "PENDING"
+        const val SYNCED = "SYNCED"
+        const val FAILED = "FAILED"
+    }
+}
 
 @Entity(tableName = "reconciliation_groups")
 data class ReconciliationGroupEntity(

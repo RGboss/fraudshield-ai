@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.fraudshield.ai.data.db.TransactionEntity
 import com.fraudshield.ai.ui.theme.Coral
 import com.fraudshield.ai.ui.theme.Emerald
@@ -127,6 +128,32 @@ private fun AlertCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val metadata = listOfNotNull(
+                    transaction.merchant?.takeIf { it.isNotBlank() },
+                    transaction.category?.takeIf { it.isNotBlank() },
+                ).joinToString(" · ")
+                if (metadata.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = metadata,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                val explanations = anomalyExplanations(transaction.anomalyStatus)
+                if (explanations.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    explanations.forEach { explanation ->
+                        Text(
+                            text = "• $explanation",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            lineHeight = 17.sp,
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

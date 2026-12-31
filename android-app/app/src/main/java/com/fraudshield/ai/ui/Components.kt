@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -182,6 +183,7 @@ fun PrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    loading: Boolean = false,
     icon: ImageVector? = null,
     accent: Color = ElectricIndigo,
     compact: Boolean = false,
@@ -204,7 +206,14 @@ fun PrimaryButton(
         ),
         contentPadding = PaddingValues(horizontal = if (compact) 10.dp else 16.dp),
     ) {
-        if (icon != null) {
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(if (compact) 15.dp else 18.dp),
+                color = Color.White,
+                strokeWidth = 2.dp,
+            )
+            Spacer(modifier = Modifier.width(if (compact) 6.dp else 8.dp))
+        } else if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
@@ -381,6 +390,20 @@ fun TransactionItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val metadata = listOfNotNull(
+                transaction.merchant?.takeIf { it.isNotBlank() },
+                transaction.category?.takeIf { it.isNotBlank() },
+            ).joinToString(" · ")
+            if (metadata.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = metadata,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (suspicious || transaction.anomalyStatus == "AUTHORIZED") {
                 Spacer(modifier = Modifier.height(6.dp))
                 if (suspicious) {
@@ -388,6 +411,18 @@ fun TransactionItem(
                         text = if (transaction.anomalyStatus == "USER_FLAGGED") "Unauthorized" else "Suspicious",
                         color = Coral,
                     )
+                    val explanations = anomalyExplanations(transaction.anomalyStatus)
+                    if (explanations.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        explanations.forEach { explanation ->
+                            Text(
+                                text = "• $explanation",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                lineHeight = 16.sp,
+                            )
+                        }
+                    }
                 } else {
                     StatusBadge(text = "Authorized", color = Emerald)
                 }

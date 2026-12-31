@@ -11,7 +11,7 @@ import androidx.room.RoomDatabase
         TransactionEntity::class,
         ReconciliationGroupEntity::class,
     ],
-    version = 1,
+    version = 4,
     exportSchema = false,
 )
 abstract class FraudShieldDatabase : RoomDatabase() {

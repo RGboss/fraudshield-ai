@@ -7,7 +7,10 @@ import com.fraudshield.ai.domain.anomaly.AnomalyDetector
 import com.fraudshield.ai.domain.extractor.TransactionExtractor
 import com.fraudshield.ai.domain.redaction.PrivacyRedactionEngine
 
-class NotificationRepository(private val db: FraudShieldDatabase) {
+class NotificationRepository(
+    private val db: FraudShieldDatabase,
+    private val onLocalTransactionIngested: (() -> Unit)? = null,
+) {
     data class IngestResult(
         val notification: SanitizedNotificationEntity,
         val transaction: TransactionEntity?,
@@ -29,9 +32,34 @@ class NotificationRepository(private val db: FraudShieldDatabase) {
 
         val extracted = TransactionExtractor.extract(rawText, id)
         val transaction = extracted?.let {
-            val alerts = AnomalyDetector.detect(
-                listOf(AnomalyDetector.Txn(it.amountPaise, it.status, merchant = null)),
+            val direction = if (it.lifecycle == "REFUNDED" || it.lifecycle == "REVERSED") {
+                "credit"
+            } else {
+                "debit"
+            }
+            val target = AnomalyDetector.Txn(
+                amountPaise = it.amountPaise,
+                status = it.status,
+                merchant = it.merchant,
+                timestampMillis = receivedAt,
+                category = it.category,
+                direction = direction,
+                id = it.transactionId,
             )
+            val history = db.transactionDao().getAll()
+                .filter { existing -> existing.id != it.transactionId }
+                .map { existing ->
+                    AnomalyDetector.Txn(
+                        amountPaise = existing.amountPaise,
+                        status = existing.status,
+                        merchant = existing.merchant,
+                        timestampMillis = existing.transactionAt,
+                        category = existing.category,
+                        direction = existing.direction,
+                        id = existing.id,
+                    )
+                }
+            val alerts = AnomalyDetector.analyze(target, history)
             val anomalyStatus = if (alerts.isEmpty()) "NONE" else alerts.joinToString(",")
             TransactionEntity(
                 id = it.transactionId,
@@ -43,10 +71,16 @@ class NotificationRepository(private val db: FraudShieldDatabase) {
                 status = it.status,
                 lifecycle = it.lifecycle,
                 anomalyStatus = anomalyStatus,
+                direction = direction,
+                syncStatus = TransactionEntity.SyncStatus.PENDING,
+                merchant = it.merchant,
+                category = it.category,
+                transactionAt = receivedAt,
             )
         }
         if (transaction != null) {
             db.transactionDao().insert(transaction)
+            onLocalTransactionIngested?.invoke()
         }
         return IngestResult(notification, transaction)
     }

@@ -28,6 +28,14 @@ class PDFPageLimitError(ValueError):
     pass
 
 
+class XLSXPasswordRequiredError(ValueError):
+    pass
+
+
+class XLSXWrongPasswordError(ValueError):
+    pass
+
+
 @dataclass
 class ParsedTransaction:
     date: str

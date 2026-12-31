@@ -47,6 +47,18 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions ORDER BY transactionId ASC")
     suspend fun getAll(): List<TransactionEntity>
 
+    @Query("SELECT * FROM transactions WHERE syncStatus = 'PENDING' OR syncStatus = 'FAILED' ORDER BY transactionId ASC")
+    suspend fun getPendingSync(): List<TransactionEntity>
+
+    @Query("UPDATE transactions SET syncStatus = :syncStatus WHERE id IN (:ids)")
+    suspend fun updateSyncStatus(ids: List<String>, syncStatus: String)
+
+    @Query("UPDATE transactions SET syncStatus = :syncStatus WHERE id = :id")
+    suspend fun updateSyncStatus(id: String, syncStatus: String)
+
+    @Query("DELETE FROM transactions WHERE syncStatus = 'SYNCED'")
+    suspend fun deleteSynced(): Int
+
     @Query("SELECT * FROM transactions ORDER BY rowid DESC")
     fun observeAll(): Flow<List<TransactionEntity>>
 

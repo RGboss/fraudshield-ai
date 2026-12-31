@@ -27,11 +27,13 @@ import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,15 +53,22 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.fraudshield.ai.data.AuthRepository
 import com.fraudshield.ai.data.NotificationRepository
+import com.fraudshield.ai.data.SyncRepository
 import com.fraudshield.ai.data.db.FraudShieldDatabase
+import com.fraudshield.ai.data.remote.BackendClient
+import com.fraudshield.ai.data.settings.SyncPreferences
+import com.fraudshield.ai.sync.SyncScheduler
 import com.fraudshield.ai.ui.theme.CardSurface
 import com.fraudshield.ai.ui.theme.CyberCyan
 import com.fraudshield.ai.ui.theme.ElectricIndigo
 import com.fraudshield.ai.ui.theme.Obsidian
 import com.fraudshield.ai.ui.theme.TextMuted
 import com.fraudshield.ai.ui.theme.TextSecondary
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class NavItem(
     val label: String,
@@ -78,7 +87,25 @@ fun FraudShieldRoot() {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val db = remember(context) { FraudShieldDatabase.getInstance(context) }
-    val repository = remember(db) { NotificationRepository(db) }
+    val preferences = remember(context) { SyncPreferences(context) }
+    val settingsState by preferences.settings.collectAsState(initial = null)
+    val backendClient = remember(preferences) {
+        BackendClient(sessionTokenStore = preferences)
+    }
+    val authRepository = remember(backendClient, preferences) {
+        AuthRepository(
+            api = backendClient.api,
+            preferences = preferences,
+        )
+    }
+    val repository = remember(db, context) {
+        NotificationRepository(db) {
+            SyncScheduler.scheduleDeferred(context)
+        }
+    }
+    val syncRepository = remember(db, backendClient) {
+        SyncRepository(db, backendClient.api)
+    }
     val transactions by remember(db) {
         db.transactionDao().observeAll()
     }.collectAsState(initial = emptyList())
@@ -86,6 +113,41 @@ fun FraudShieldRoot() {
         db.sanitizedNotificationDao().observeAll()
     }.collectAsState(initial = emptyList())
     var selectedTab by rememberSaveable { mutableStateOf(0) }
+
+    val settings = settingsState
+    if (settings == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Obsidian),
+            contentAlignment = Alignment.Center,
+        ) {
+            CircularProgressIndicator(
+                color = CyberCyan,
+                strokeWidth = 2.dp,
+            )
+        }
+        return
+    }
+
+    if (!settings.isSignedIn) {
+        AuthGateScreen(
+            authRepository = authRepository,
+            onAuthenticated = {
+                selectedTab = 0
+                SyncScheduler.scheduleDeferred(context, delayMinutes = 0, replace = true)
+            },
+        )
+        return
+    }
+
+    LaunchedEffect(settings.isSignedIn, settings.cloudSyncEnabled, settings.userId) {
+        if (settings.isSignedIn && settings.cloudSyncEnabled) {
+            withContext(Dispatchers.IO) {
+                syncRepository.syncTransactions(settings.userId)
+            }
+        }
+    }
 
     val simulateSyntheticAlert: () -> Unit = {
         val now = System.currentTimeMillis()

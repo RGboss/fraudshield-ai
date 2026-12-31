@@ -14,6 +14,7 @@ from tests.helpers import (
     STANDARD_PDF_LINES,
     make_csv_bytes,
     make_pdf_bytes,
+    make_xlsx_bytes,
 )
 
 
@@ -66,6 +67,98 @@ def test_upload_csv_redacts_secrets_and_lists_transactions(client: TestClient):
         "/transactions", params={"user_id": "alice", "source": "statement"}
     ).json()
     assert statements_only["count"] == 2
+
+
+
+def test_upload_xlsx_statement_with_preamble_and_redaction(client: TestClient):
+    rows = [
+        ["FraudShield Bank"],
+        ["Account Number: 999888777666"],
+        [],
+        STANDARD_CSV_HEADER,
+        [
+            "01/04/2025",
+            "01/04/2025",
+            "UPI/123456789012/AMAZON PAY/YESB OTP 654321",
+            "1,250.00",
+            "",
+            "10,000.00",
+            "UTR123456789",
+        ],
+        ["02-Apr-2025", "02-Apr-2025", "NEFT/ACME CORP/SALARY", "", "2.5 lakhs", "2,60,000.00", "RRN998877665"],
+        ["03/04/2025", "03/04/2025", "UPI/999/AMAZON PAY REFUND", "500.00", "", "2,59,500.00", "UTR000111222"],
+    ]
+    response = client.post(
+        "/statements/upload",
+        files={
+            "file": (
+                "statement.xlsx",
+                make_xlsx_bytes(rows),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+        data={"user_id": "alice"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["file_type"] == "xlsx"
+    assert body["transaction_count"] == 3
+    assert body["transactions"][0]["amount_paise"] == -125000
+    assert body["transactions"][1]["amount_paise"] == 25000000
+    assert body["redaction_summary"]["counts"]["account"] >= 1
+    assert body["redaction_summary"]["counts"]["otp"] >= 1
+    serialized = json.dumps(body)
+    assert "999888777666" not in serialized
+    assert "654321" not in serialized
+
+def test_upload_password_protected_xlsx_and_never_logs_password(
+    client: TestClient, caplog
+):
+    password = "TopSecret-XLSX-Pass-42"
+    rows = [
+        STANDARD_CSV_HEADER,
+        [
+            "01/04/2025",
+            "01/04/2025",
+            "UPI/123456789012/AMAZON PAY/YESB",
+            "1,250.00",
+            "",
+            "10,000.00",
+            "UTR123456789",
+        ],
+    ]
+    data = make_xlsx_bytes(rows, password=password)
+    caplog.set_level("DEBUG")
+
+    missing = client.post(
+        "/statements/upload",
+        files={"file": ("statement.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        data={"user_id": "bob"},
+    )
+    assert missing.status_code == 400
+    assert missing.json()["detail"]["code"] == "xlsx_password_required"
+
+    wrong = client.post(
+        "/statements/upload",
+        files={"file": ("statement.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        data={"user_id": "bob", "password": "wrong-pass"},
+    )
+    assert wrong.status_code == 400
+    assert wrong.json()["detail"]["code"] == "xlsx_wrong_password"
+
+    ok = client.post(
+        "/statements/upload",
+        files={"file": ("statement.xlsx", data, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        data={"user_id": "bob", "password": password},
+    )
+    assert ok.status_code == 200
+    body = ok.json()
+    assert body["file_type"] == "xlsx"
+    assert body["transaction_count"] == 1
+    assert body["transactions"][0]["amount_paise"] == -125000
+    assert password not in json.dumps(body)
+    assert password not in caplog.text
+    assert "wrong-pass" not in caplog.text
 
 
 def test_upload_password_protected_pdf_and_never_logs_password(client: TestClient, caplog):
