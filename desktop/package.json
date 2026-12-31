@@ -1,0 +1,14 @@
+{
+  "name": "fraudshield-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "FraudShield AI desktop wrapper for Windows",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}

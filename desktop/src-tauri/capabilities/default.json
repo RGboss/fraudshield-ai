@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for the FraudShield AI main window.",
+  "windows": ["main"],
+  "remote": {
+    "urls": [
+      "https://fraudshield-ai-backend-1072456529495.asia-south1.run.app/*"
+    ]
+  },
+  "permissions": ["core:default"]
+}
