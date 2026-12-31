@@ -1,0 +1,1399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FraudShield AI · Dashboard</title>
+  <meta name="description" content="FraudShield AI privacy-preserving transaction intelligence dashboard." />
+  <script>
+    (function () {
+      try {
+        var stored = localStorage.getItem('fs_theme');
+        var dark = stored ? stored === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches;
+        document.documentElement.classList.toggle('dark', dark);
+      } catch (e) {}
+    })();
+  </script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
+            mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+          },
+          boxShadow: {
+            glow: '0 0 0 1px rgba(99,102,241,0.15), 0 18px 45px -20px rgba(79,70,229,0.45)',
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    html { scroll-behavior: smooth; }
+    body { -webkit-font-smoothing: antialiased; }
+    .fs-bg {
+      background:
+        radial-gradient(1000px 500px at 10% -10%, rgba(99, 102, 241, 0.16), transparent 60%),
+        radial-gradient(900px 500px at 95% 0%, rgba(16, 185, 129, 0.12), transparent 55%);
+    }
+    .dark .fs-bg {
+      background:
+        radial-gradient(1000px 500px at 10% -10%, rgba(99, 102, 241, 0.22), transparent 60%),
+        radial-gradient(900px 500px at 95% 0%, rgba(16, 185, 129, 0.13), transparent 55%);
+    }
+    .fs-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+    .fs-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.45); border-radius: 999px; }
+    .skeleton {
+      background: linear-gradient(90deg, rgba(148, 163, 184, 0.16) 25%, rgba(148, 163, 184, 0.3) 37%, rgba(148, 163, 184, 0.16) 63%);
+      background-size: 400% 100%;
+      animation: shimmer 1.4s ease infinite;
+    }
+    @keyframes shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+    .fade-in { animation: fadeIn 0.28s ease both; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    .spin { animation: spin 0.9s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .drop-active { border-color: rgb(99, 102, 241) !important; background: rgba(99, 102, 241, 0.08) !important; }
+    input[type="password"]::-ms-reveal { display: none; }
+  </style>
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900 antialiased transition-colors duration-300 dark:bg-[#070b16] dark:text-slate-100">
+  <div class="fs-bg min-h-screen">
+
+    <!-- Header -->
+    <header class="sticky top-0 z-30 border-b border-slate-200/80 bg-white/80 backdrop-blur-xl dark:border-slate-800/80 dark:bg-[#070b16]/80">
+      <div class="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+        <div class="flex min-w-0 items-center gap-3">
+          <div class="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-emerald-400 text-white shadow-glow">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3l7 3v5c0 4.5-2.9 8.4-7 10-4.1-1.6-7-5.5-7-10V6l7-3z" />
+              <path d="M9.5 12.2l1.8 1.8 3.4-3.6" />
+            </svg>
+          </div>
+          <div class="min-w-0">
+            <h1 class="truncate text-base font-semibold tracking-tight sm:text-lg">FraudShield <span class="text-indigo-500">AI</span></h1>
+            <p class="truncate text-[11px] font-medium uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">Transaction Intelligence</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button id="refreshBtn" type="button" title="Refresh data" class="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 shadow-sm transition hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800">
+            <svg id="refreshIcon" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.6-6.4" />
+              <path d="M21 3v6h-6" />
+            </svg>
+            <span class="hidden sm:inline">Refresh</span>
+          </button>
+
+          <button id="themeToggle" type="button" title="Toggle theme" class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 shadow-sm transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800">
+            <svg id="themeIconSun" class="h-4 w-4 hidden dark:block" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+            </svg>
+            <svg id="themeIconMoon" class="h-4 w-4 block dark:hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+            </svg>
+          </button>
+
+          <div id="authChip" class="hidden items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-medium text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+            <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+            <span id="authLabel" class="max-w-[140px] truncate"></span>
+          </div>
+          <button id="authBtn" type="button" class="inline-flex h-9 items-center gap-2 rounded-lg bg-indigo-600 px-3 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500">
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" /><path d="M10 17l5-5-5-5" /><path d="M15 12H3" />
+            </svg>
+            <span id="authBtnText">Sign In</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="mx-auto max-w-7xl space-y-5 px-4 py-6 sm:px-6">
+      <!-- Page intro -->
+      <div class="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h2 class="text-2xl font-semibold tracking-tight sm:text-3xl">Overview</h2>
+          <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Privacy-preserving spending analytics, anomaly signals and statement intelligence.</p>
+        </div>
+        <p id="lastUpdated" class="text-xs text-slate-400 dark:text-slate-500">Not loaded yet</p>
+      </div>
+
+      <!-- Stats -->
+      <section class="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Summary metrics">
+        <div class="rounded-2xl border border-slate-200/80 bg-white/85 p-5 shadow-sm backdrop-blur transition dark:border-slate-800 dark:bg-slate-900/60">
+          <div class="flex items-center justify-between">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Total Spending</p>
+            <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-rose-100 text-rose-600 dark:bg-rose-950/60 dark:text-rose-300">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /></svg>
+            </span>
+          </div>
+          <p id="statSpend" class="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl"><span class="skeleton inline-block h-8 w-32 rounded"></span></p>
+          <p id="statSpendSub" class="mt-1 text-xs text-slate-500 dark:text-slate-400">Debits across included transactions</p>
+        </div>
+
+        <div class="rounded-2xl border border-slate-200/80 bg-white/85 p-5 shadow-sm backdrop-blur transition dark:border-slate-800 dark:bg-slate-900/60">
+          <div class="flex items-center justify-between">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Total Credits</p>
+            <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-100 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22V2M7 19h7.5a3.5 3.5 0 0 0 0-7h-5a3.5 3.5 0 0 1 0-7H18" /></svg>
+            </span>
+          </div>
+          <p id="statCredit" class="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl"><span class="skeleton inline-block h-8 w-32 rounded"></span></p>
+          <p id="statCreditSub" class="mt-1 text-xs text-slate-500 dark:text-slate-400">Inward credits and refunds</p>
+        </div>
+
+        <div class="rounded-2xl border border-slate-200/80 bg-white/85 p-5 shadow-sm backdrop-blur transition dark:border-slate-800 dark:bg-slate-900/60">
+          <div class="flex items-center justify-between">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Transactions</p>
+            <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-100 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18M3 12h18M3 17h18" /></svg>
+            </span>
+          </div>
+          <p id="statCount" class="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl"><span class="skeleton inline-block h-8 w-20 rounded"></span></p>
+          <p id="statCountSub" class="mt-1 text-xs text-slate-500 dark:text-slate-400">Included / total records</p>
+        </div>
+
+        <div class="rounded-2xl border border-slate-200/80 bg-white/85 p-5 shadow-sm backdrop-blur transition dark:border-slate-800 dark:bg-slate-900/60">
+          <div class="flex items-center justify-between">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Anomalies</p>
+            <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-100 text-amber-600 dark:bg-amber-950/60 dark:text-amber-300">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" /><path d="M12 9v4M12 17h.01" /></svg>
+            </span>
+          </div>
+          <p id="statAnomalies" class="mt-3 text-2xl font-semibold tracking-tight sm:text-3xl"><span class="skeleton inline-block h-8 w-20 rounded"></span></p>
+          <p id="statAnomaliesSub" class="mt-1 text-xs text-slate-500 dark:text-slate-400">Flagged transactions</p>
+        </div>
+      </section>
+
+      <!-- Insights -->
+      <section class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div class="rounded-2xl border border-slate-200/80 bg-white/85 p-5 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-900/60">
+          <div class="mb-3 flex items-center justify-between">
+            <h3 class="text-sm font-semibold tracking-tight">Spending by Category</h3>
+            <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:bg-slate-800 dark:text-slate-400">Debits</span>
+          </div>
+          <div id="categoryList" class="space-y-3">
+            <div class="skeleton h-10 rounded-lg"></div>
+            <div class="skeleton h-10 rounded-lg"></div>
+            <div class="skeleton h-10 rounded-lg"></div>
+          </div>
+        </div>
+
+        <div class="rounded-2xl border border-slate-200/80 bg-white/85 p-5 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-900/60">
+          <div class="mb-3 flex items-center justify-between">
+            <h3 class="text-sm font-semibold tracking-tight">Top Merchants</h3>
+            <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:bg-slate-800 dark:text-slate-400">By value</span>
+          </div>
+          <div id="merchantList" class="space-y-2">
+            <div class="skeleton h-10 rounded-lg"></div>
+            <div class="skeleton h-10 rounded-lg"></div>
+            <div class="skeleton h-10 rounded-lg"></div>
+          </div>
+        </div>
+
+        <div class="rounded-2xl border border-slate-200/80 bg-white/85 p-5 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-900/60">
+          <div class="mb-3 flex items-center justify-between">
+            <h3 class="text-sm font-semibold tracking-tight">Anomaly Signals</h3>
+            <span class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">Risk</span>
+          </div>
+          <div id="anomalyList" class="space-y-3">
+            <div class="skeleton h-8 rounded-lg"></div>
+            <div class="skeleton h-8 rounded-lg"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Upload + Transactions -->
+      <section class="grid grid-cols-1 gap-4 xl:grid-cols-4">
+        <div class="space-y-4 xl:col-span-1">
+          <!-- Upload -->
+          <div class="rounded-2xl border border-slate-200/80 bg-white/85 p-5 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-900/60">
+            <div class="mb-1 flex items-center gap-2">
+              <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-100 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
+                <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5" /><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg>
+              </span>
+              <h3 class="text-sm font-semibold tracking-tight">Upload Statement</h3>
+            </div>
+            <p class="mb-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">Import a CSV, PDF or password-protected XLSX statement. Sensitive card, OTP, PIN and CVV data is redacted automatically.</p>
+
+            <form id="uploadForm" class="space-y-3">
+              <div id="dropzone" class="group relative flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 px-4 py-7 text-center transition hover:border-indigo-400 dark:border-slate-700 dark:bg-slate-950/40 dark:hover:border-indigo-500" tabindex="0" role="button" aria-label="Choose statement file">
+                <svg class="mb-2 h-7 w-7 text-slate-400 transition group-hover:text-indigo-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><path d="M14 2v6h6" /><path d="M12 18v-6M9 15l3-3 3 3" /></svg>
+                <span id="dropzoneLabel" class="text-xs font-medium text-slate-600 dark:text-slate-300">Click or drop your file here</span>
+                <span class="mt-1 text-[11px] text-slate-400 dark:text-slate-500">CSV · PDF · XLSX (max 10 MB)</span>
+                <input id="fileInput" type="file" accept=".csv,.pdf,.xlsx,.xls,text/csv,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" class="sr-only" />
+              </div>
+
+              <div>
+                <label for="filePassword" class="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">File password <span class="font-normal text-slate-400">(optional, PDF/XLSX)</span></label>
+                <input id="filePassword" type="password" autocomplete="off" placeholder="Password for encrypted file" class="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-100" />
+              </div>
+
+              <button id="uploadBtn" type="submit" class="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60">
+                <span id="uploadSpinner" class="hidden h-4 w-4 rounded-full border-2 border-white/40 border-t-white spin"></span>
+                <span id="uploadBtnText">Parse &amp; Import</span>
+              </button>
+            </form>
+
+            <div id="uploadResult" class="mt-4 hidden rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200"></div>
+          </div>
+
+          <!-- Danger zone -->
+          <div class="rounded-2xl border border-rose-200/80 bg-white/85 p-5 shadow-sm backdrop-blur dark:border-rose-950/70 dark:bg-slate-900/60">
+            <h3 class="text-sm font-semibold tracking-tight text-rose-600 dark:text-rose-400">Privacy &amp; Data</h3>
+            <p class="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">Remove all stored transactions, reports and uploads for your account. This cannot be undone.</p>
+            <button id="deleteBtn" type="button" class="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-60 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-950/70">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6M14 11v6" /></svg>
+              Delete My Data
+            </button>
+          </div>
+        </div>
+
+        <!-- Transactions -->
+        <div class="rounded-2xl border border-slate-200/80 bg-white/85 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-900/60 xl:col-span-3">
+          <div class="flex flex-col gap-3 border-b border-slate-200/80 p-4 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 class="text-sm font-semibold tracking-tight">Transactions</h3>
+              <p id="txnCount" class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">—</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <div class="relative">
+                <svg class="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.3-4.3" /></svg>
+                <input id="searchInput" type="search" placeholder="Search transactions" class="w-44 rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-2 text-xs outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-100 sm:w-52" />
+              </div>
+              <select id="sourceFilter" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-100">
+                <option value="">All sources</option>
+                <option value="statement">Statement</option>
+                <option value="ledger">Ledger</option>
+              </select>
+              <select id="statusFilter" class="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-100">
+                <option value="">All statuses</option>
+                <option value="unmatched">Unmatched</option>
+                <option value="matched">Matched</option>
+                <option value="duplicate">Duplicate</option>
+                <option value="reversal">Reversal</option>
+                <option value="ambiguous">Ambiguous</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="fs-scroll max-h-[620px] overflow-auto">
+            <table class="w-full min-w-[720px] text-left text-xs">
+              <thead class="sticky top-0 z-10 bg-slate-50/95 text-[11px] uppercase tracking-wider text-slate-500 backdrop-blur dark:bg-slate-950/90 dark:text-slate-400">
+                <tr>
+                  <th class="px-4 py-3 font-semibold">Date</th>
+                  <th class="px-4 py-3 font-semibold">Description</th>
+                  <th class="px-4 py-3 font-semibold">Category</th>
+                  <th class="px-4 py-3 font-semibold">Reference</th>
+                  <th class="px-4 py-3 text-right font-semibold">Amount</th>
+                  <th class="px-4 py-3 font-semibold">Status</th>
+                  <th class="px-4 py-3 text-right font-semibold">Explain</th>
+                </tr>
+              </thead>
+              <tbody id="txnBody" class="divide-y divide-slate-100 dark:divide-slate-800/80">
+                <tr><td colspan="7" class="px-4 py-10 text-center text-slate-400"><div class="mx-auto skeleton h-5 w-56 rounded"></div></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <footer class="pb-4 pt-2 text-center text-[11px] text-slate-400 dark:text-slate-600">
+        FraudShield AI · Local-first transaction analytics · <a href="/docs" class="underline decoration-dotted underline-offset-2 hover:text-indigo-500">API Docs</a>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Auth Modal -->
+  <div id="authModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+    <div class="fade-in w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+      <div class="flex items-start justify-between gap-3 border-b border-slate-200/80 p-5 dark:border-slate-800">
+        <div class="flex items-center gap-3">
+          <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 via-violet-500 to-emerald-400 text-white shadow-glow">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.5-2.9 8.4-7 10-4.1-1.6-7-5.5-7-10V6l7-3z" /><path d="M9.5 12.2l1.8 1.8 3.4-3.6" /></svg>
+          </div>
+          <div>
+            <h2 id="authTitle" class="text-base font-semibold tracking-tight">Sign in to FraudShield AI</h2>
+            <p id="authSubtitle" class="text-xs text-slate-500 dark:text-slate-400">Use your email and password to continue.</p>
+          </div>
+        </div>
+        <button id="authCloseBtn" type="button" aria-label="Close authentication dialog" class="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+
+      <div class="p-5">
+        <div class="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800/80">
+          <button id="tabSignIn" type="button" class="rounded-lg px-3 py-2 text-xs font-semibold transition">Sign In</button>
+          <button id="tabCreate" type="button" class="rounded-lg px-3 py-2 text-xs font-semibold transition">Create Account</button>
+        </div>
+
+        <form id="authForm" class="space-y-3" novalidate>
+          <div>
+            <label for="authEmail" class="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">Email</label>
+            <input id="authEmail" name="email" type="email" autocomplete="email" required placeholder="you@company.com" class="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-100" />
+          </div>
+          <div>
+            <label for="authPassword" class="mb-1 block text-[11px] font-medium text-slate-500 dark:text-slate-400">Password</label>
+            <input id="authPassword" name="password" type="password" autocomplete="current-password" required minlength="8" placeholder="At least 8 characters" class="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-100" />
+          </div>
+          <button id="authSubmitBtn" type="submit" class="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60">
+            <span id="authSpinner" class="hidden h-4 w-4 rounded-full border-2 border-white/40 border-t-white spin"></span>
+            <span id="authSubmitText">Sign In</span>
+          </button>
+          <p id="authError" class="hidden rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/40 dark:text-rose-300"></p>
+        </form>
+
+        <div id="googleAuthSection" class="mt-4 hidden space-y-3">
+          <div class="relative py-1">
+            <div class="absolute inset-0 flex items-center"><div class="w-full border-t border-slate-200 dark:border-slate-800"></div></div>
+            <div class="relative flex justify-center text-[10px] font-semibold uppercase tracking-wider"><span class="bg-white px-2 text-slate-400 dark:bg-slate-900 dark:text-slate-500">or</span></div>
+          </div>
+          <button id="googleSignInBtn" type="button" class="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950/50 dark:text-slate-200 dark:hover:bg-slate-800">
+            <svg class="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true"><path fill="#EA4335" d="M12 10.2v3.9h5.5c-.24 1.4-1.68 4.1-5.5 4.1a6.2 6.2 0 1 1 0-12.4c1.77 0 2.96.75 3.64 1.4l2.48-2.4C16.48 3.2 14.5 2.3 12 2.3a9.7 9.7 0 1 0 0 19.4c5.6 0 9.3-3.94 9.3-9.5 0-.64-.07-1.13-.16-1.6H12z"/></svg>
+            <span id="googleSignInText">Continue with Google</span>
+          </button>
+        </div>
+
+        <p class="mt-4 text-[11px] leading-relaxed text-slate-400 dark:text-slate-500">Sessions use secure HttpOnly cookies. Optional Google sign-in appears when Firebase Web config is present; the Android app continues to use Firebase Bearer tokens.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Explain Modal -->
+  <div id="explainModal" class="fixed inset-0 z-50 hidden items-end justify-center bg-slate-950/60 p-0 backdrop-blur-sm sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="explainTitle">
+    <div class="fade-in flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900 sm:rounded-2xl">
+      <div class="flex items-center justify-between gap-3 border-b border-slate-200/80 p-4 dark:border-slate-800">
+        <div class="flex items-center gap-2">
+          <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-100 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
+            <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 10l-5 3.6L16.3 20 12 16.8 7.7 20 9 13.6 4 10l6.1-1.2z" /></svg>
+          </span>
+          <div>
+            <h2 id="explainTitle" class="text-sm font-semibold tracking-tight">Transaction Explanation</h2>
+            <p id="explainSub" class="text-[11px] text-slate-500 dark:text-slate-400">AI-assisted anomaly reasoning</p>
+          </div>
+        </div>
+        <button id="explainCloseBtn" type="button" aria-label="Close explanation" class="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200">
+          <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12" /></svg>
+        </button>
+      </div>
+      <div id="explainBody" class="fs-scroll overflow-y-auto p-5">
+        <div class="space-y-3">
+          <div class="skeleton h-5 w-40 rounded"></div>
+          <div class="skeleton h-20 rounded-xl"></div>
+          <div class="skeleton h-32 rounded-xl"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toasts -->
+  <div id="toastContainer" class="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[calc(100%-2rem)] max-w-sm flex-col gap-2"></div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const $ = (id) => document.getElementById(id);
+
+      const state = {
+        token: '',
+        user: null,
+        userId: localStorage.getItem('fs_user_id') || '',
+        firebaseConfig: readFirebaseConfig(),
+        analytics: null,
+        transactions: [],
+        loading: false,
+        activeTxnId: null,
+      };
+
+      function readFirebaseConfig() {
+        try {
+          if (window.FRAUDSHIELD_FIREBASE_CONFIG && typeof window.FRAUDSHIELD_FIREBASE_CONFIG === 'object') {
+            return window.FRAUDSHIELD_FIREBASE_CONFIG;
+          }
+          const meta = document.querySelector('meta[name="firebase-config"]');
+          if (meta && meta.content) return JSON.parse(meta.content);
+          const raw = localStorage.getItem('fs_firebase_config');
+          return raw ? JSON.parse(raw) : null;
+        } catch (e) {
+          return null;
+        }
+      }
+
+      function escapeHtml(value) {
+        return String(value == null ? '' : value)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#039;');
+      }
+
+      function fmtINR(paise) {
+        const value = Number(paise || 0) / 100;
+        try {
+          return new Intl.NumberFormat('en-IN', {
+            style: 'currency',
+            currency: 'INR',
+            maximumFractionDigits: 2,
+            minimumFractionDigits: 0,
+          }).format(value);
+        } catch (e) {
+          return '₹' + value.toFixed(2);
+        }
+      }
+
+      function fmtDate(value) {
+        if (!value) return '—';
+        const d = new Date(value);
+        if (Number.isNaN(d.getTime())) return String(value);
+        return d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+      }
+
+      function toast(message, type) {
+        const colors = {
+          success: 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/90 dark:text-emerald-200',
+          error: 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/90 dark:text-rose-200',
+          info: 'border-indigo-300 bg-indigo-50 text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/90 dark:text-indigo-200',
+        };
+        const el = document.createElement('div');
+        el.className = 'pointer-events-auto fade-in rounded-xl border px-4 py-3 text-xs font-medium shadow-lg backdrop-blur ' + (colors[type] || colors.info);
+        el.textContent = message;
+        $('toastContainer').appendChild(el);
+        setTimeout(() => {
+          el.style.transition = 'opacity .25s ease, transform .25s ease';
+          el.style.opacity = '0';
+          el.style.transform = 'translateY(6px)';
+          setTimeout(() => el.remove(), 260);
+        }, 4200);
+      }
+
+      // ---------- Theme ----------
+      function syncTheme() {
+        const dark = document.documentElement.classList.contains('dark');
+        $('themeIconSun').classList.toggle('hidden', !dark);
+        $('themeIconMoon').classList.toggle('hidden', dark);
+      }
+      $('themeToggle').addEventListener('click', () => {
+        const dark = !document.documentElement.classList.contains('dark');
+        document.documentElement.classList.toggle('dark', dark);
+        localStorage.setItem('fs_theme', dark ? 'dark' : 'light');
+        syncTheme();
+      });
+      syncTheme();
+
+      // ---------- Auth helpers ----------
+      function authHeaders(extra) {
+        const headers = new Headers(extra || {});
+        if (state.token) headers.set('Authorization', 'Bearer ' + state.token);
+        return headers;
+      }
+
+      function buildUrl(path, params) {
+        const url = new URL(path, window.location.origin);
+        Object.keys(params || {}).forEach((key) => {
+          const value = params[key];
+          if (value !== undefined && value !== null && value !== '') {
+            url.searchParams.set(key, value);
+          }
+        });
+        if (state.userId) url.searchParams.set('user_id', state.userId);
+        return url.pathname + url.search;
+      }
+
+      async function apiFetch(path, options) {
+        const opts = Object.assign({ credentials: 'same-origin' }, options || {});
+        opts.headers = authHeaders(opts.headers);
+        let response;
+        try {
+          response = await fetch(path, opts);
+        } catch (err) {
+          throw new Error('Network error: could not reach the FraudShield API.');
+        }
+        let data = null;
+        const contentType = response.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          try { data = await response.json(); } catch (e) { data = null; }
+        } else {
+          try { data = await response.text(); } catch (e) { data = null; }
+        }
+        if (response.status === 401) {
+          openAuthModal('Your session expired or is invalid. Please sign in again.');
+          const err = new Error('Unauthorized. Please sign in.');
+          err.status = 401;
+          throw err;
+        }
+        if (!response.ok) {
+          const detail = data && typeof data === 'object' ? data.detail : null;
+          let message = 'Request failed (' + response.status + ')';
+          let code = '';
+          if (typeof detail === 'string') message = detail;
+          else if (detail && typeof detail === 'object') {
+            message = detail.message || message;
+            code = detail.code || '';
+          } else if (typeof data === 'string' && data.trim()) {
+            message = data.trim();
+          }
+          const err = new Error(message);
+          err.status = response.status;
+          err.code = code;
+          throw err;
+        }
+        return data;
+      }
+
+      function signedIn() {
+        return Boolean(state.user || state.token);
+      }
+
+      function updateAuthUi() {
+        const active = signedIn();
+        const label = state.user ? (state.user.email || state.user.user_id || state.user.id) : (state.token ? 'Signed in' : '');
+        $('authLabel').textContent = label || '';
+        const chip = $('authChip');
+        if (active) {
+          chip.classList.remove('hidden');
+          chip.classList.add('flex');
+          $('authBtnText').textContent = 'Sign Out';
+        } else {
+          chip.classList.add('hidden');
+          chip.classList.remove('flex');
+          $('authBtnText').textContent = 'Sign In';
+        }
+      }
+
+      function setSession(user, firebaseToken) {
+        state.user = user || null;
+        state.userId = state.user ? (state.user.user_id || state.user.id || '') : '';
+        state.token = firebaseToken || '';
+        if (state.userId) localStorage.setItem('fs_user_id', state.userId);
+        else localStorage.removeItem('fs_user_id');
+        localStorage.removeItem('fs_token');
+        localStorage.removeItem('fs_token_type');
+        localStorage.removeItem('fs_user_label');
+        updateAuthUi();
+        closeAuthModal();
+        loadDashboard();
+      }
+
+      function clearLocalSession() {
+        state.token = '';
+        state.user = null;
+        state.userId = '';
+        localStorage.removeItem('fs_token');
+        localStorage.removeItem('fs_token_type');
+        localStorage.removeItem('fs_user_label');
+        localStorage.removeItem('fs_user_id');
+        if (window.__fsFirebaseAuth) {
+          try { window.__fsFirebaseAuth.signOut(); } catch (e) {}
+        }
+        updateAuthUi();
+        resetDashboard();
+      }
+
+      async function handleSignOut() {
+        try {
+          await fetch('/auth/logout', { method: 'POST', credentials: 'same-origin' });
+        } catch (e) {}
+        clearLocalSession();
+        openAuthModal();
+        toast('Signed out.', 'info');
+      }
+
+      // ---------- Auth modal ----------
+      let authModalOpen = false;
+      let authMode = 'signin';
+
+      function showPanelError(id, message) {
+        const el = $(id);
+        if (!el) return;
+        if (!message) {
+          el.classList.add('hidden');
+          el.textContent = '';
+          return;
+        }
+        el.textContent = message;
+        el.classList.remove('hidden');
+      }
+
+      function updateGoogleVisibility() {
+        const config = state.firebaseConfig;
+        const hasConfig = Boolean(config && config.apiKey && config.projectId);
+        $('googleAuthSection').classList.toggle('hidden', !hasConfig);
+      }
+
+      function openAuthModal(message) {
+        authModalOpen = true;
+        const modal = $('authModal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        updateGoogleVisibility();
+        showPanelError('authError', message || '');
+        if (!signedIn()) showAuthMode(authMode);
+      }
+
+      function closeAuthModal() {
+        authModalOpen = false;
+        const modal = $('authModal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+
+      function showAuthMode(mode) {
+        authMode = mode === 'create' ? 'create' : 'signin';
+        const creating = authMode === 'create';
+        const active = 'rounded-lg bg-white px-3 py-2 text-xs font-semibold text-indigo-600 shadow-sm transition dark:bg-slate-900 dark:text-indigo-300';
+        const inactive = 'rounded-lg px-3 py-2 text-xs font-semibold text-slate-500 transition hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200';
+        $('tabSignIn').className = creating ? inactive : active;
+        $('tabCreate').className = creating ? active : inactive;
+        $('authTitle').textContent = creating ? 'Create your FraudShield account' : 'Sign in to FraudShield AI';
+        $('authSubtitle').textContent = creating ? 'Create an account with your email and a strong password.' : 'Use your email and password to continue.';
+        $('authSubmitText').textContent = creating ? 'Create Account' : 'Sign In';
+        $('authPassword').setAttribute('autocomplete', creating ? 'new-password' : 'current-password');
+        showPanelError('authError', '');
+      }
+
+      function setAuthLoading(loading) {
+        $('authSubmitBtn').disabled = loading;
+        $('authSpinner').classList.toggle('hidden', !loading);
+      }
+
+      $('tabSignIn').addEventListener('click', () => showAuthMode('signin'));
+      $('tabCreate').addEventListener('click', () => showAuthMode('create'));
+      $('authCloseBtn').addEventListener('click', closeAuthModal);
+      $('authModal').addEventListener('click', (event) => {
+        if (event.target === $('authModal')) closeAuthModal();
+      });
+      $('authForm').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const email = $('authEmail').value.trim();
+        const password = $('authPassword').value;
+        if (!email) {
+          showPanelError('authError', 'Enter your email address.');
+          return;
+        }
+        if (!password) {
+          showPanelError('authError', 'Enter your password.');
+          return;
+        }
+        if (authMode === 'create' && password.length < 8) {
+          showPanelError('authError', 'Password must be at least 8 characters.');
+          return;
+        }
+        showPanelError('authError', '');
+        setAuthLoading(true);
+        try {
+          const endpoint = authMode === 'create' ? '/auth/register' : '/auth/login';
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email: email, password: password }),
+          });
+          let data = null;
+          try { data = await response.json(); } catch (e) { data = null; }
+          if (!response.ok) {
+            const detail = data && typeof data === 'object' ? data.detail : null;
+            const message = typeof detail === 'string'
+              ? detail
+              : (detail && detail.message) || 'Authentication failed. Please try again.';
+            throw new Error(message);
+          }
+          const user = (data && data.user) || data || { email: email };
+          $('authPassword').value = '';
+          setSession(user, '');
+          toast(authMode === 'create' ? 'Account created and signed in.' : 'Signed in successfully.', 'success');
+        } catch (err) {
+          showPanelError('authError', (err && err.message) || 'Authentication failed.');
+        } finally {
+          setAuthLoading(false);
+        }
+      });
+
+      $('authBtn').addEventListener('click', () => {
+        if (signedIn()) handleSignOut();
+        else openAuthModal();
+      });
+      $('refreshBtn').addEventListener('click', () => loadDashboard());
+
+      // ---------- Optional Google Sign-In (Firebase Web SDK) ----------
+      const FIREBASE_SDK_VERSION = '10.12.2';
+      function loadScript(src) {
+        return new Promise((resolve, reject) => {
+          const existing = document.querySelector('script[src="' + src + '"]');
+          if (existing) {
+            if (existing.dataset.loaded === 'true') return resolve();
+            existing.addEventListener('load', () => resolve());
+            existing.addEventListener('error', () => reject(new Error('Failed to load Firebase SDK.')));
+            return;
+          }
+          const script = document.createElement('script');
+          script.src = src;
+          script.async = true;
+          script.onload = () => { script.dataset.loaded = 'true'; resolve(); };
+          script.onerror = () => reject(new Error('Failed to load Firebase SDK. Check your network connection.'));
+          document.head.appendChild(script);
+        });
+      }
+
+      async function ensureFirebaseSdk() {
+        if (window.firebase && window.firebase.auth) return;
+        await loadScript('https://www.gstatic.com/firebasejs/' + FIREBASE_SDK_VERSION + '/firebase-app-compat.js');
+        await loadScript('https://www.gstatic.com/firebasejs/' + FIREBASE_SDK_VERSION + '/firebase-auth-compat.js');
+      }
+
+      async function getFirebaseAuth() {
+        const config = state.firebaseConfig;
+        if (!config || !config.apiKey || !config.projectId) {
+          throw new Error('Firebase Web config is not available.');
+        }
+        await ensureFirebaseSdk();
+        const signature = JSON.stringify(config);
+        if (window.__fsFirebaseApp && window.__fsFirebaseSignature !== signature) {
+          try { await window.__fsFirebaseApp.delete(); } catch (e) {}
+          window.__fsFirebaseApp = null;
+          window.__fsFirebaseAuth = null;
+        }
+        if (!window.__fsFirebaseApp) {
+          window.__fsFirebaseApp = window.firebase.initializeApp(config);
+          window.__fsFirebaseSignature = signature;
+        }
+        if (!window.__fsFirebaseAuth) {
+          window.__fsFirebaseAuth = window.firebase.auth(window.__fsFirebaseApp);
+        }
+        return window.__fsFirebaseAuth;
+      }
+
+      function setGoogleLoading(loading) {
+        $('googleSignInBtn').disabled = loading;
+        $('googleSignInText').textContent = loading ? 'Connecting…' : 'Continue with Google';
+      }
+
+      $('googleSignInBtn').addEventListener('click', async () => {
+        showPanelError('authError', '');
+        setGoogleLoading(true);
+        try {
+          const auth = await getFirebaseAuth();
+          const provider = new window.firebase.auth.GoogleAuthProvider();
+          const credential = await auth.signInWithPopup(provider);
+          const user = credential.user;
+          const idToken = await user.getIdToken();
+          setSession({ user_id: user.uid, id: user.uid, email: user.email || user.uid }, idToken);
+          toast('Signed in with Google.', 'success');
+        } catch (err) {
+          let message = (err && err.message) || 'Google sign-in failed.';
+          if (err && err.code === 'auth/popup-closed-by-user') message = 'Google sign-in was cancelled.';
+          showPanelError('authError', message);
+        } finally {
+          setGoogleLoading(false);
+        }
+      });
+
+      async function restoreServerSession() {
+        try {
+          const response = await fetch('/auth/me', { credentials: 'same-origin' });
+          if (!response.ok) return false;
+          const data = await response.json();
+          if (!data || !(data.user_id || data.id)) return false;
+          state.user = {
+            user_id: data.user_id || data.id,
+            id: data.user_id || data.id,
+            email: data.email || '',
+          };
+          state.userId = state.user.user_id;
+          localStorage.setItem('fs_user_id', state.userId);
+          updateAuthUi();
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      // ---------- Dashboard loading ----------
+      function setRefreshing(loading) {
+        $('refreshBtn').disabled = loading;
+        $('refreshIcon').classList.toggle('spin', loading);
+      }
+
+      async function loadDashboard() {
+        if (state.loading) return;
+        state.loading = true;
+        setRefreshing(true);
+        try {
+          const results = await Promise.allSettled([loadAnalytics(), loadTransactions()]);
+          const rejected = results.find((r) => r.status === 'rejected');
+          if (rejected) {
+            const err = rejected.reason;
+            if (!err || err.status !== 401) {
+              toast((err && err.message) || 'Failed to load dashboard data.', 'error');
+            }
+          }
+          $('lastUpdated').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          hasLoadedOnce = true;
+        } finally {
+          state.loading = false;
+          setRefreshing(false);
+        }
+      }
+
+      let hasLoadedOnce = false;
+
+      async function loadAnalytics() {
+        const data = await apiFetch(buildUrl('/analytics/summary', { limit: 5 }));
+        state.analytics = data;
+        renderAnalytics(data);
+      }
+
+      async function loadTransactions() {
+        const params = {};
+        const source = $('sourceFilter').value;
+        const status = $('statusFilter').value;
+        if (source) params.source = source;
+        if (status) params.status = status;
+        const data = await apiFetch(buildUrl('/transactions', params));
+        state.transactions = Array.isArray(data.transactions) ? data.transactions : [];
+        renderTransactions();
+      }
+
+      function resetDashboard() {
+        state.analytics = null;
+        state.transactions = [];
+        $('statSpend').textContent = '—';
+        $('statCredit').textContent = '—';
+        $('statCount').textContent = '—';
+        $('statAnomalies').textContent = '—';
+        $('statSpendSub').textContent = 'Debits across included transactions';
+        $('statCreditSub').textContent = 'Inward credits and refunds';
+        $('statCountSub').textContent = 'Included / total records';
+        $('statAnomaliesSub').textContent = 'Flagged transactions';
+        $('categoryList').innerHTML = emptyState('Sign in to view category insights.');
+        $('merchantList').innerHTML = emptyState('Sign in to view top merchants.');
+        $('anomalyList').innerHTML = emptyState('Sign in to view anomaly signals.');
+        $('txnBody').innerHTML = '<tr><td colspan="7" class="px-4 py-10 text-center text-slate-400">Sign in to view transactions.</td></tr>';
+        $('txnCount').textContent = '—';
+        $('lastUpdated').textContent = 'Not loaded yet';
+        hasLoadedOnce = false;
+      }
+
+      function emptyState(message) {
+        return '<div class="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 px-4 py-6 text-center text-xs text-slate-400 dark:border-slate-800">' + escapeHtml(message) + '</div>';
+      }
+
+      // ---------- Rendering ----------
+      const CATEGORY_COLORS = [
+        'bg-indigo-500', 'bg-emerald-500', 'bg-amber-500', 'bg-sky-500',
+        'bg-rose-500', 'bg-violet-500', 'bg-teal-500', 'bg-orange-500',
+      ];
+
+      function renderAnalytics(data) {
+        if (!data) return;
+        $('statSpend').textContent = fmtINR(data.total_spending_paise);
+        $('statCredit').textContent = fmtINR(data.total_credit_paise);
+        $('statCount').textContent = String(data.included_transaction_count != null ? data.included_transaction_count : data.transaction_count || 0);
+        $('statAnomalies').textContent = String(data.anomaly_transaction_count || 0);
+
+        const included = Number(data.included_transaction_count || 0);
+        const total = Number(data.transaction_count || 0);
+        const failed = Number(data.failed_transaction_count || 0);
+        $('statCountSub').textContent = included + ' included · ' + total + ' total' + (failed ? ' · ' + failed + ' failed' : '');
+        const pct = included > 0 ? Math.round((Number(data.anomaly_transaction_count || 0) / included) * 100) : 0;
+        $('statAnomaliesSub').textContent = pct + '% of included transactions';
+        $('statSpendSub').textContent = 'Debits · ' + included + ' transactions analysed';
+
+        // Categories
+        const details = data.category_breakdown_details || {};
+        let categories = Object.keys(details).map((key) => details[key]);
+        if (!categories.length && data.category_breakdown) {
+          categories = Object.keys(data.category_breakdown).map((name) => ({
+            category: name,
+            total_paise: data.category_breakdown[name],
+            count: null,
+            percentage: null,
+          }));
+        }
+        categories.sort((a, b) => Number(b.total_paise || 0) - Number(a.total_paise || 0));
+        if (!categories.length) {
+          $('categoryList').innerHTML = emptyState('No debit categories yet. Upload a statement to get started.');
+        } else {
+          const max = Number(categories[0].total_paise || 1) || 1;
+          $('categoryList').innerHTML = categories.slice(0, 7).map((item, index) => {
+            const totalPaise = Number(item.total_paise || 0);
+            const width = Math.max(3, Math.round((totalPaise / max) * 100));
+            const pct = item.percentage != null ? Number(item.percentage).toFixed(1) + '%' : '';
+            const count = item.count != null ? ' · ' + item.count + ' txn' + (item.count === 1 ? '' : 's') : '';
+            return (
+              '<div>' +
+                '<div class="mb-1 flex items-baseline justify-between gap-2">' +
+                  '<span class="truncate text-xs font-medium text-slate-700 dark:text-slate-200">' + escapeHtml(item.category || 'Other') + '</span>' +
+                  '<span class="shrink-0 text-[11px] font-semibold text-slate-600 dark:text-slate-300">' + escapeHtml(fmtINR(totalPaise)) + '</span>' +
+                '</div>' +
+                '<div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">' +
+                  '<div class="h-full rounded-full ' + CATEGORY_COLORS[index % CATEGORY_COLORS.length] + '" style="width:' + width + '%"></div>' +
+                '</div>' +
+                '<p class="mt-1 text-[10px] text-slate-400 dark:text-slate-500">' + escapeHtml(pct + count) + '</p>' +
+              '</div>'
+            );
+          }).join('');
+        }
+
+        // Top merchants
+        const merchants = Array.isArray(data.top_merchants) ? data.top_merchants : [];
+        if (!merchants.length) {
+          $('merchantList').innerHTML = emptyState('No merchant data available yet.');
+        } else {
+          $('merchantList').innerHTML = merchants.map((merchant, index) => (
+            '<div class="flex items-center gap-3 rounded-xl border border-slate-100 bg-slate-50/60 px-3 py-2 dark:border-slate-800/70 dark:bg-slate-950/30">' +
+              '<span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-indigo-100 text-[11px] font-bold text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">' + (index + 1) + '</span>' +
+              '<div class="min-w-0 flex-1">' +
+                '<p class="truncate text-xs font-medium text-slate-700 dark:text-slate-200">' + escapeHtml(merchant.merchant || 'Unknown merchant') + '</p>' +
+                '<p class="text-[10px] text-slate-400 dark:text-slate-500">' + escapeHtml(String(merchant.count || 0)) + ' transaction' + (Number(merchant.count) === 1 ? '' : 's') + '</p>' +
+              '</div>' +
+              '<span class="shrink-0 text-xs font-semibold text-slate-700 dark:text-slate-200">' + escapeHtml(fmtINR(merchant.total_paise || merchant.total_spending_paise)) + '</span>' +
+            '</div>'
+          )).join('');
+        }
+
+        // Anomalies
+        const counts = data.anomaly_counts || {};
+        const keys = Object.keys(counts);
+        let anomalyHtml = '';
+        const scoreMeta = [];
+        if (data.anomaly_score_max != null) scoreMeta.push('Max risk score ' + Number(data.anomaly_score_max).toFixed(2));
+        if (data.outlier_score_max != null) scoreMeta.push('Max outlier score ' + Number(data.outlier_score_max).toFixed(2));
+        if (data.outlier_method) scoreMeta.push(String(data.outlier_method).replace(/_/g, ' '));
+        if (scoreMeta.length) {
+          anomalyHtml += '<div class="flex flex-wrap gap-1.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">' +
+            scoreMeta.map((item) => '<span class="rounded-full bg-slate-100 px-2 py-0.5 dark:bg-slate-800">' + escapeHtml(item) + '</span>').join('') +
+          '</div>';
+        }
+        if (keys.length) {
+          anomalyHtml += '<div class="flex flex-wrap gap-1.5">' + keys.map((flag) => (
+            '<span class="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">' +
+              escapeHtml(flag.replace(/_/g, ' ')) +
+              '<span class="rounded-full bg-amber-200/80 px-1.5 text-[10px] font-bold text-amber-900 dark:bg-amber-900/70 dark:text-amber-100">' + escapeHtml(String(counts[flag])) + '</span>' +
+            '</span>'
+          )).join('') + '</div>';
+        } else {
+          anomalyHtml += '<div class="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-medium text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5" /></svg>No anomalies detected</div>';
+        }
+        const topAnomalies = Array.isArray(data.top_anomalies) ? data.top_anomalies : [];
+        if (topAnomalies.length) {
+          anomalyHtml += '<div class="space-y-1.5">' + topAnomalies.slice(0, 4).map((item) => {
+            const itemFlags = Array.isArray(item.flags) ? item.flags : [];
+            const score = item.anomaly_score != null ? Number(item.anomaly_score).toFixed(2) : '—';
+            const outlier = item.outlier_score != null ? Number(item.outlier_score).toFixed(2) : '—';
+            return '<div class="rounded-xl border border-slate-100 bg-slate-50/60 px-2.5 py-2 dark:border-slate-800/70 dark:bg-slate-950/30">' +
+              '<div class="flex items-center justify-between gap-2">' +
+                '<span class="truncate text-[11px] font-medium text-slate-700 dark:text-slate-200">' + escapeHtml((item.merchant || item.description || item.transaction_id || 'Transaction')) + '</span>' +
+                '<span class="shrink-0 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-200">' + escapeHtml(score) + '</span>' +
+              '</div>' +
+              '<p class="mt-1 text-[10px] text-slate-400 dark:text-slate-500">' + escapeHtml(fmtINR(item.amount_paise || 0)) + ' · outlier ' + escapeHtml(outlier) + '</p>' +
+              '<div class="mt-1 flex flex-wrap gap-1">' + itemFlags.slice(0, 4).map((flag) => (
+                '<span class="rounded bg-amber-50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">' + escapeHtml(String(flag).replace(/_/g, ' ')) + '</span>'
+              )).join('') + '</div>' +
+            '</div>';
+          }).join('') + '</div>';
+        }
+        const trend = Array.isArray(data.anomaly_trend_by_date) ? data.anomaly_trend_by_date.filter((row) => Number(row.count) > 0) : [];
+        if (trend.length) {
+          const recent = trend.slice(-7);
+          const maxTrend = Math.max.apply(null, recent.map((row) => Number(row.count || 0)).concat([1]));
+          anomalyHtml += '<div class="pt-1">' +
+            '<p class="mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">Flag trend by date</p>' +
+            '<div class="flex items-end gap-1.5">' +
+            recent.map((row) => {
+              const height = Math.max(6, Math.round((Number(row.count || 0) / maxTrend) * 48));
+              return '<div class="group flex flex-1 flex-col items-center gap-1" title="' + escapeHtml(row.date + ': ' + row.count + ' flag(s)') + '">' +
+                '<div class="w-full rounded-t bg-amber-400/80 transition group-hover:bg-amber-500 dark:bg-amber-500/70" style="height:' + height + 'px"></div>' +
+                '<span class="max-w-full truncate text-[9px] text-slate-400 dark:text-slate-500">' + escapeHtml(String(row.date || '').slice(5)) + '</span>' +
+              '</div>';
+            }).join('') +
+            '</div></div>';
+        }
+        $('anomalyList').innerHTML = anomalyHtml;
+      }
+
+      function getFilteredTransactions() {
+        const query = $('searchInput').value.trim().toLowerCase();
+        if (!query) return state.transactions;
+        return state.transactions.filter((txn) => {
+          const haystack = [
+            txn.date,
+            txn.description,
+            txn.merchant,
+            txn.category,
+            txn.reference,
+            txn.id,
+            txn.source,
+            txn.status,
+            txn.transaction_status,
+          ].filter(Boolean).join(' ').toLowerCase();
+          return haystack.includes(query);
+        });
+      }
+
+      function renderTransactions() {
+        const rows = getFilteredTransactions();
+        const total = state.transactions.length;
+        $('txnCount').textContent = rows.length === total
+          ? total + ' transaction' + (total === 1 ? '' : 's')
+          : 'Showing ' + rows.length + ' of ' + total + ' transactions';
+
+        if (!rows.length) {
+          const msg = total ? 'No transactions match your filters.' : 'No transactions yet. Upload a statement to import data.';
+          $('txnBody').innerHTML = '<tr><td colspan="7" class="px-4 py-12 text-center"><p class="text-sm font-medium text-slate-500 dark:text-slate-400">' + escapeHtml(msg) + '</p><p class="mt-1 text-xs text-slate-400 dark:text-slate-500">CSV, PDF and XLSX statements are supported.</p></td></tr>';
+          return;
+        }
+
+        $('txnBody').innerHTML = rows.map((txn) => {
+          const amountPaise = Number(txn.amount_paise || 0);
+          const isDebit = String(txn.direction || '').toLowerCase() === 'debit' || amountPaise < 0;
+          const flags = Array.isArray(txn.anomaly_flags) ? txn.anomaly_flags : [];
+          const statusBadge = (txn.status || 'unmatched').toLowerCase();
+          const matchColors = {
+            matched: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300',
+            unmatched: 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300',
+            duplicate: 'bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300',
+            reversal: 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300',
+            ambiguous: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
+            rejected: 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300',
+          };
+          const txnStatus = String(txn.transaction_status || '').toUpperCase();
+          const failedBadge = txnStatus === 'FAILED'
+            ? '<span class="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">FAILED</span>'
+            : '';
+          const scoreText = txn.anomaly_score != null ? ' ' + Number(txn.anomaly_score).toFixed(2) : '';
+          const anomalyBadge = flags.length
+            ? '<span class="inline-flex items-center gap-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300" title="' + escapeHtml(flags.join(', ')) + '">⚠ ' + escapeHtml(String(flags.length)) + escapeHtml(scoreText) + '</span>'
+            : '';
+          const merchantLine = txn.merchant && txn.merchant !== txn.description
+            ? '<p class="mt-0.5 truncate text-[10px] text-slate-400 dark:text-slate-500">' + escapeHtml(txn.merchant) + '</p>'
+            : '';
+          return (
+            '<tr class="transition hover:bg-slate-50/80 dark:hover:bg-slate-800/30">' +
+              '<td class="whitespace-nowrap px-4 py-3 font-medium text-slate-600 dark:text-slate-300">' + escapeHtml(fmtDate(txn.date)) + '</td>' +
+              '<td class="max-w-[260px] px-4 py-3">' +
+                '<p class="truncate font-medium text-slate-800 dark:text-slate-100" title="' + escapeHtml(txn.description || '') + '">' + escapeHtml(txn.description || '—') + '</p>' +
+                merchantLine +
+              '</td>' +
+              '<td class="whitespace-nowrap px-4 py-3"><span class="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">' + escapeHtml(txn.category || 'Other') + '</span></td>' +
+              '<td class="whitespace-nowrap px-4 py-3 font-mono text-[10px] text-slate-500 dark:text-slate-400">' + escapeHtml(txn.reference || '—') + '</td>' +
+              '<td class="whitespace-nowrap px-4 py-3 text-right font-semibold ' + (isDebit ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400') + '">' +
+                (isDebit ? '−' : '+') + escapeHtml(fmtINR(Math.abs(amountPaise))) +
+                '<span class="ml-1 text-[10px] font-medium text-slate-400 dark:text-slate-500">' + (isDebit ? 'Dr' : 'Cr') + '</span>' +
+              '</td>' +
+              '<td class="px-4 py-3">' +
+                '<div class="flex flex-wrap items-center gap-1">' +
+                  '<span class="rounded-full px-2 py-0.5 text-[10px] font-semibold capitalize ' + (matchColors[statusBadge] || matchColors.unmatched) + '">' + escapeHtml(statusBadge) + '</span>' +
+                  failedBadge +
+                  anomalyBadge +
+                '</div>' +
+              '</td>' +
+              '<td class="px-4 py-3 text-right">' +
+                '<button type="button" data-explain-id="' + escapeHtml(txn.id || '') + '" class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 shadow-sm transition hover:border-indigo-300 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-950/50 dark:text-slate-300 dark:hover:border-indigo-700 dark:hover:text-indigo-300">' +
+                  '<svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8L20 10l-5 3.6L16.3 20 12 16.8 7.7 20 9 13.6 4 10l6.1-1.2z" /></svg>' +
+                  'Explain' +
+                '</button>' +
+              '</td>' +
+            '</tr>'
+          );
+        }).join('');
+      }
+
+      // Transaction filters
+      let searchTimer = null;
+      $('searchInput').addEventListener('input', () => {
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(renderTransactions, 120);
+      });
+      $('sourceFilter').addEventListener('change', () => loadTransactions().catch(handleApiError));
+      $('statusFilter').addEventListener('change', () => loadTransactions().catch(handleApiError));
+
+      $('txnBody').addEventListener('click', (event) => {
+        const btn = event.target.closest('[data-explain-id]');
+        if (!btn) return;
+        const id = btn.getAttribute('data-explain-id');
+        if (id) openExplain(id);
+      });
+
+      function handleApiError(err) {
+        if (err && err.status === 401) return;
+        toast((err && err.message) || 'Request failed.', 'error');
+      }
+
+      // ---------- Explain modal ----------
+      function openExplainModal() {
+        const modal = $('explainModal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+      function closeExplainModal() {
+        const modal = $('explainModal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        state.activeTxnId = null;
+      }
+      $('explainCloseBtn').addEventListener('click', closeExplainModal);
+      $('explainModal').addEventListener('click', (event) => {
+        if (event.target === $('explainModal')) closeExplainModal();
+      });
+      document.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        if (!$('explainModal').classList.contains('hidden')) closeExplainModal();
+        if (authModalOpen && signedIn()) closeAuthModal();
+      });
+
+      async function openExplain(id) {
+        state.activeTxnId = id;
+        $('explainSub').textContent = 'Transaction ' + id;
+        $('explainBody').innerHTML =
+          '<div class="space-y-3">' +
+            '<div class="skeleton h-5 w-40 rounded"></div>' +
+            '<div class="skeleton h-20 rounded-xl"></div>' +
+            '<div class="skeleton h-32 rounded-xl"></div>' +
+          '</div>';
+        openExplainModal();
+        try {
+          const payload = state.userId ? { user_id: state.userId } : {};
+          const data = await apiFetch(buildUrl('/transactions/' + encodeURIComponent(id) + '/explain', {}), {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (state.activeTxnId !== id) return;
+          renderExplain(id, data);
+        } catch (err) {
+          if (state.activeTxnId !== id) return;
+          if (err && err.status === 401) {
+            closeExplainModal();
+            return;
+          }
+          $('explainBody').innerHTML =
+            '<div class="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">' +
+              escapeHtml((err && err.message) || 'Could not explain this transaction.') +
+            '</div>';
+        }
+      }
+
+      function riskColor(level) {
+        const normalized = String(level || '').toLowerCase();
+        if (normalized.includes('high') || normalized.includes('critical')) return 'bg-rose-100 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-900';
+        if (normalized.includes('medium') || normalized.includes('moderate')) return 'bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-900';
+        if (normalized.includes('low') || normalized.includes('none')) return 'bg-emerald-100 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-900';
+        return 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+      }
+
+      function renderExplain(id, data) {
+        const flags = Array.isArray(data.anomaly_flags) ? data.anomaly_flags : [];
+        const details = data.anomaly_flag_details;
+        let detailRows = '';
+        if (details && typeof details === 'object' && !Array.isArray(details)) {
+          const keys = Object.keys(details);
+          if (keys.length) {
+            detailRows = '<div class="mt-3 space-y-1.5">' + keys.map((key) => {
+              const val = details[key];
+              const text = typeof val === 'string' ? val : JSON.stringify(val);
+              return '<div class="flex items-start gap-2 rounded-lg bg-slate-50 px-3 py-2 text-[11px] dark:bg-slate-950/40">' +
+                '<span class="shrink-0 font-semibold text-slate-600 dark:text-slate-300">' + escapeHtml(key.replace(/_/g, ' ')) + '</span>' +
+                '<span class="min-w-0 break-words text-slate-500 dark:text-slate-400">' + escapeHtml(text) + '</span>' +
+              '</div>';
+            }).join('') + '</div>';
+          }
+        } else if (Array.isArray(details) && details.length) {
+          detailRows = '<div class="mt-3 space-y-1.5">' + details.map((item) => {
+            if (item && typeof item === 'object' && !Array.isArray(item)) {
+              const code = String(item.code || '').replace(/_/g, ' ');
+              const message = item.message || '';
+              const detail = item.detail ? ' · ' + item.detail : '';
+              const score = item.score != null ? ' (score ' + Number(item.score).toFixed(2) + ')' : '';
+              return '<div class="rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-500 dark:bg-slate-950/40 dark:text-slate-400">' +
+                '<span class="font-semibold text-slate-600 dark:text-slate-300">' + escapeHtml(code) + '</span>' +
+                escapeHtml(score + (message ? ': ' + message : '') + detail) +
+              '</div>';
+            }
+            const text = typeof item === 'string' ? item : JSON.stringify(item);
+            return '<div class="rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-500 dark:bg-slate-950/40 dark:text-slate-400">' + escapeHtml(text) + '</div>';
+          }).join('') + '</div>';
+        }
+
+        const explanation = data.explanation || 'No explanation was returned for this transaction.';
+        const sourceLabel = data.source === 'gemini' ? 'Gemini' : 'Deterministic template';
+        const risk = data.risk_level || data.anomaly_status || 'unknown';
+        const status = data.anomaly_status || 'NONE';
+        const score = data.anomaly_score != null ? Number(data.anomaly_score).toFixed(2) : '—';
+        const outlierScore = data.outlier_score != null ? Number(data.outlier_score).toFixed(2) : '—';
+        const outlierMethod = data.outlier_method ? String(data.outlier_method).replace(/_/g, ' ') : 'not available';
+
+        $('explainSub').textContent = 'Transaction ' + id;
+        $('explainBody').innerHTML =
+          '<div class="space-y-4">' +
+            '<div class="flex flex-wrap items-center gap-2">' +
+              '<span class="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ' + riskColor(risk) + '">' +
+                'Risk: ' + escapeHtml(String(risk)) +
+              '</span>' +
+              '<span class="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-950/50 dark:text-slate-300">Status: ' + escapeHtml(String(status)) + '</span>' +
+              '<span class="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-medium text-indigo-700 dark:border-indigo-900 dark:bg-indigo-950/40 dark:text-indigo-300">Source: ' + escapeHtml(sourceLabel) + '</span>' +
+              '<span class="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-700 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-300">Risk score: ' + escapeHtml(score) + '</span>' +
+              '<span class="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-700 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300">Outlier score: ' + escapeHtml(outlierScore) + ' · ' + escapeHtml(outlierMethod) + '</span>' +
+            '</div>' +
+
+            (flags.length
+              ? '<div><p class="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">Anomaly flags</p><div class="flex flex-wrap gap-1.5">' +
+                  flags.map((flag) => '<span class="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">' + escapeHtml(String(flag).replace(/_/g, ' ')) + '</span>').join('') +
+                '</div></div>'
+              : '<div class="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-xs font-medium text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5" /></svg>No anomaly flags raised for this transaction</div>') +
+
+            detailRows +
+
+            '<div>' +
+              '<p class="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">Explanation</p>' +
+              '<div class="whitespace-pre-wrap rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-sm leading-relaxed text-slate-700 dark:border-slate-800 dark:bg-slate-950/40 dark:text-slate-300">' + escapeHtml(explanation) + '</div>' +
+            '</div>' +
+          '</div>';
+      }
+
+      // ---------- Upload ----------
+      const dropzone = $('dropzone');
+      const fileInput = $('fileInput');
+      let selectedFile = null;
+
+      function setSelectedFile(file) {
+        selectedFile = file || null;
+        if (selectedFile) {
+          $('dropzoneLabel').textContent = selectedFile.name + ' · ' + Math.max(1, Math.round(selectedFile.size / 1024)) + ' KB';
+          $('dropzoneLabel').classList.add('text-indigo-600', 'dark:text-indigo-300');
+        } else {
+          $('dropzoneLabel').textContent = 'Click or drop your file here';
+          $('dropzoneLabel').classList.remove('text-indigo-600', 'dark:text-indigo-300');
+        }
+      }
+
+      dropzone.addEventListener('click', () => fileInput.click());
+      dropzone.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          fileInput.click();
+        }
+      });
+      fileInput.addEventListener('change', () => setSelectedFile(fileInput.files && fileInput.files[0]));
+      ['dragenter', 'dragover'].forEach((name) => {
+        dropzone.addEventListener(name, (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          dropzone.classList.add('drop-active');
+        });
+      });
+      ['dragleave', 'drop'].forEach((name) => {
+        dropzone.addEventListener(name, (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          dropzone.classList.remove('drop-active');
+        });
+      });
+      dropzone.addEventListener('drop', (event) => {
+        const files = event.dataTransfer && event.dataTransfer.files;
+        if (files && files.length) {
+          setSelectedFile(files[0]);
+        }
+      });
+
+      function setUploading(uploading) {
+        $('uploadBtn').disabled = uploading;
+        $('uploadSpinner').classList.toggle('hidden', !uploading);
+        $('uploadBtnText').textContent = uploading ? 'Parsing statement…' : 'Parse & Import';
+      }
+
+      $('uploadForm').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const file = selectedFile || (fileInput.files && fileInput.files[0]);
+        if (!file) {
+          toast('Choose a CSV, PDF or XLSX statement file first.', 'error');
+          return;
+        }
+        const form = new FormData();
+        form.append('file', file, file.name);
+        const password = $('filePassword').value;
+        if (password) form.append('password', password);
+        if (state.userId) form.append('user_id', state.userId);
+
+        $('uploadResult').classList.add('hidden');
+        setUploading(true);
+        try {
+          const data = await apiFetch('/statements/upload', { method: 'POST', body: form });
+          const counts = (data.redaction_summary && data.redaction_summary.counts) || {};
+          const redactionChips = Object.keys(counts).filter((key) => Number(counts[key]) > 0).map((key) =>
+            '<span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-200">' + escapeHtml(key.replace(/_/g, ' ')) + ': ' + escapeHtml(String(counts[key])) + '</span>'
+          ).join('');
+          $('uploadResult').innerHTML =
+            '<p class="font-semibold">Imported ' + escapeHtml(String(data.transaction_count || 0)) + ' transaction' + (Number(data.transaction_count) === 1 ? '' : 's') + '</p>' +
+            '<p class="mt-1 truncate">' + escapeHtml(data.filename || file.name) + ' · ' + escapeHtml(String(data.file_type || '').toUpperCase()) + '</p>' +
+            (data.redaction_summary && Number(data.redaction_summary.total) > 0
+              ? '<div class="mt-2 flex flex-wrap gap-1"><span class="text-[10px] font-medium text-emerald-700 dark:text-emerald-300">Redacted:</span>' + redactionChips + '</div>'
+              : '<p class="mt-1 text-[10px] text-emerald-700/80 dark:text-emerald-300/80">No sensitive data detected.</p>');
+          $('uploadResult').classList.remove('hidden');
+          toast('Statement imported successfully.', 'success');
+          setSelectedFile(null);
+          fileInput.value = '';
+          $('filePassword').value = '';
+          await Promise.allSettled([loadAnalytics(), loadTransactions()]);
+          $('lastUpdated').textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        } catch (err) {
+          if (err && err.status === 401) return;
+          const code = err && err.code;
+          if (code === 'pdf_password_required' || code === 'xlsx_password_required' || code === 'pdf_wrong_password' || code === 'xlsx_wrong_password') {
+            $('filePassword').focus();
+          }
+          toast((err && err.message) || 'Statement upload failed.', 'error');
+        } finally {
+          setUploading(false);
+        }
+      });
+
+      // ---------- Delete user data ----------
+      $('deleteBtn').addEventListener('click', async () => {
+        const scope = state.userId ? 'user "' + state.userId + '"' : (state.token ? 'your authenticated account' : 'the default user');
+        const confirmed = window.confirm('Delete all stored FraudShield data for ' + scope + '? This cannot be undone.');
+        if (!confirmed) return;
+        const btn = $('deleteBtn');
+        btn.disabled = true;
+        const original = btn.innerHTML;
+        btn.innerHTML = 'Deleting…';
+        try {
+          const data = await apiFetch(buildUrl('/user/data', {}), { method: 'DELETE' });
+          toast('All stored data was deleted' + (data && data.user_id ? ' for ' + data.user_id : '') + '.', 'success');
+          await loadDashboard();
+        } catch (err) {
+          if (err && err.status === 401) return;
+          toast((err && err.message) || 'Could not delete user data.', 'error');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = original;
+        }
+      });
+
+      // ---------- Boot ----------
+      async function boot() {
+        localStorage.removeItem('fs_token');
+        localStorage.removeItem('fs_token_type');
+        localStorage.removeItem('fs_user_label');
+        updateAuthUi();
+        updateGoogleVisibility();
+        showAuthMode('signin');
+        const restored = await restoreServerSession();
+        if (restored) {
+          await loadDashboard();
+          return;
+        }
+        state.userId = '';
+        await loadDashboard();
+        if (!signedIn() && !hasLoadedOnce) openAuthModal();
+      }
+      boot();
+    })();
+  </script>
+</body>
+</html>

@@ -54,13 +54,17 @@ fun TransactionsScreen(
             transactions
         } else {
             transactions.filter { txn ->
-                listOf(
+                listOfNotNull(
                     txn.transactionId,
                     txn.idempotencyKey,
                     txn.status,
                     txn.lifecycle,
                     txn.anomalyStatus,
                     txn.reconciliationGroupId,
+                    txn.merchant,
+                    txn.category,
+                    anomalyTitle(txn.anomalyStatus),
+                    anomalyExplanations(txn.anomalyStatus).joinToString(" "),
                 ).any { it.lowercase().contains(needle) }
             }
         }

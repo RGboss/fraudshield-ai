@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -9,12 +11,51 @@ from typing import Any
 
 from .anomalies import normalize_anomaly_status, normalize_transaction_status
 from .categorize import derive_category
+from .encryption import FieldEncryptor, get_default_encryptor
 from .parsing.models import ParsedStatement, ParsedTransaction
 from .privacy import redact_text
 
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _statement_transaction_payload(user_id: str, txn: ParsedTransaction) -> dict[str, Any]:
+    return {
+        "user_id": user_id,
+        "date": txn.date,
+        "value_date": txn.value_date,
+        "description": txn.description,
+        "merchant": txn.merchant,
+        "reference": txn.reference,
+        "amount_paise": int(txn.amount_paise),
+        "balance_paise": (
+            None if txn.balance_paise is None else int(txn.balance_paise)
+        ),
+    }
+
+
+def _canonical_statement_payload(user_id: str, txn: ParsedTransaction) -> str:
+    return json.dumps(
+        _statement_transaction_payload(user_id, txn),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+
+
+def statement_transaction_hash(
+    user_id: str, txn: ParsedTransaction, occurrence: int = 0
+) -> str:
+    payload = _statement_transaction_payload(user_id, txn)
+    payload["occurrence"] = int(occurrence)
+    canonical = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 @dataclass
@@ -34,9 +75,20 @@ class InMemoryStore:
     and PDF passwords are never persisted.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, encryptor: FieldEncryptor | None = None) -> None:
         self._lock = threading.RLock()
         self._users: dict[str, UserData] = {}
+        self._encryptor = encryptor or get_default_encryptor()
+
+    def _encrypt_record(
+        self, user_id: str, record: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self._encryptor.encrypt_record(user_id, record)
+
+    def _decrypt_record(
+        self, user_id: str, record: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self._encryptor.decrypt_record(user_id, record)
 
     def _user(self, user_id: str) -> UserData:
         if user_id not in self._users:
@@ -60,15 +112,35 @@ class InMemoryStore:
         with self._lock:
             user = self._user(user_id)
             records: list[dict[str, Any]] = []
+            seen: dict[str, int] = {}
             for txn in parsed.transactions:
+                signature = _canonical_statement_payload(user_id, txn)
+                occurrence = seen.get(signature, 0)
+                seen[signature] = occurrence + 1
+                record_id = (
+                    "stmt_"
+                    f"{statement_transaction_hash(user_id, txn, occurrence)}"
+                )
+                if record_id in user.transactions:
+                    records.append(
+                        copy.deepcopy(
+                            self._decrypt_record(
+                                user_id, user.transactions[record_id]
+                            )
+                        )
+                    )
+                    continue
                 record = self._record_from_parsed(
                     user_id,
                     txn,
                     source="statement",
                     source_file_id=upload_id,
                     source_filename=safe_filename,
+                    record_id=record_id,
                 )
-                user.transactions[record["id"]] = record
+                user.transactions[record["id"]] = self._encrypt_record(
+                    user_id, record
+                )
                 records.append(copy.deepcopy(record))
             user.uploads.append(
                 {
@@ -91,10 +163,12 @@ class InMemoryStore:
         source: str,
         source_file_id: str | None,
         source_filename: str | None,
+        record_id: str | None = None,
     ) -> dict[str, Any]:
         amount = int(txn.amount_paise)
         record = {
-            "id": InMemoryStore.new_id("stmt" if source == "statement" else "ledg"),
+            "id": record_id
+            or InMemoryStore.new_id("stmt" if source == "statement" else "ledg"),
             "user_id": user_id,
             "source": source,
             "date": txn.date,
@@ -138,7 +212,14 @@ class InMemoryStore:
             user = self._user(user_id)
             provided_id = payload.get("id")
             if provided_id and provided_id in user.transactions:
-                return copy.deepcopy(user.transactions[provided_id]), False
+                return (
+                    copy.deepcopy(
+                        self._decrypt_record(
+                            user_id, user.transactions[provided_id]
+                        )
+                    ),
+                    False,
+                )
             amount = int(payload["amount_paise"])
             anomaly_raw = payload.get("anomaly_status")
             if not anomaly_raw and payload.get("anomaly_flags"):
@@ -182,7 +263,9 @@ class InMemoryStore:
             record["category"] = derive_category(
                 {"category": payload.get("category"), **record}
             )
-            user.transactions[record["id"]] = record
+            user.transactions[record["id"]] = self._encrypt_record(
+                user_id, record
+            )
             return copy.deepcopy(record), True
 
     def add_statement_input(
@@ -192,7 +275,11 @@ class InMemoryStore:
             user = self._user(user_id)
             provided_id = payload.get("id")
             if provided_id and provided_id in user.transactions:
-                return copy.deepcopy(user.transactions[provided_id])
+                return copy.deepcopy(
+                    self._decrypt_record(
+                        user_id, user.transactions[provided_id]
+                    )
+                )
             amount = int(payload["amount_paise"])
             anomaly_raw = payload.get("anomaly_status")
             if not anomaly_raw and payload.get("anomaly_flags"):
@@ -236,7 +323,9 @@ class InMemoryStore:
             record["category"] = derive_category(
                 {"category": payload.get("category"), **record}
             )
-            user.transactions[record["id"]] = record
+            user.transactions[record["id"]] = self._encrypt_record(
+                user_id, record
+            )
             return copy.deepcopy(record)
 
     def get_transactions(
@@ -251,7 +340,7 @@ class InMemoryStore:
             if not user:
                 return []
             values = [
-                copy.deepcopy(txn)
+                copy.deepcopy(self._decrypt_record(user_id, txn))
                 for txn in user.transactions.values()
                 if (source is None or txn.get("source") == source)
                 and (status is None or txn.get("status") == status)
@@ -274,7 +363,9 @@ class InMemoryStore:
             if not user:
                 return None
             txn = user.transactions.get(transaction_id)
-            return copy.deepcopy(txn) if txn else None
+            if not txn:
+                return None
+            return copy.deepcopy(self._decrypt_record(user_id, txn))
 
     def get_reconciliation_state(
         self, user_id: str
@@ -307,14 +398,24 @@ class InMemoryStore:
                     txn["reason"] = update["reason"]
                 else:
                     txn.pop("reason", None)
-            user.report = copy.deepcopy(report)
+                if "anomaly_flags" in update:
+                    txn["anomaly_flags"] = list(update.get("anomaly_flags") or [])
+                if "anomaly_status" in update:
+                    txn["anomaly_status"] = normalize_anomaly_status(
+                        update.get("anomaly_status")
+                    )
+            user.report = self._encryptor.encrypt_data(
+                user_id, copy.deepcopy(report)
+            )
 
     def get_report(self, user_id: str) -> dict[str, Any] | None:
         with self._lock:
             user = self._users.get(user_id)
             if not user or user.report is None:
                 return None
-            return copy.deepcopy(user.report)
+            return self._encryptor.decrypt_data(
+                user_id, copy.deepcopy(user.report)
+            )
 
     def add_confirmed_pair(self, user_id: str, statement_id: str, ledger_id: str) -> None:
         with self._lock:

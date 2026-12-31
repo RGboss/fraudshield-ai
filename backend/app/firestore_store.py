@@ -5,9 +5,15 @@ from typing import Any, Iterable
 
 from .anomalies import normalize_anomaly_status, normalize_transaction_status
 from .categorize import derive_category
+from .encryption import FieldEncryptor, get_default_encryptor
 from .parsing.models import ParsedStatement
 from .privacy import redact_text
-from .store import InMemoryStore, _utc_now
+from .store import (
+    InMemoryStore,
+    _canonical_statement_payload,
+    _utc_now,
+    statement_transaction_hash,
+)
 
 
 _META_COLLECTION = "meta"
@@ -55,10 +61,12 @@ class FirestoreStore:
         client: Any | None = None,
         *,
         project_id: str | None = None,
+        encryptor: FieldEncryptor | None = None,
     ) -> None:
         self._client = client if client is not None else _create_firestore_client(
             project_id
         )
+        self._encryptor = encryptor or get_default_encryptor()
 
     @staticmethod
     def new_id(prefix: str) -> str:
@@ -76,7 +84,10 @@ class FirestoreStore:
 
     def _get_doc(self, user_id: str, collection: str, doc_id: str) -> dict[str, Any] | None:
         snapshot = self._doc_ref(user_id, collection, doc_id).get()
-        return _snapshot_data(snapshot)
+        data = _snapshot_data(snapshot)
+        if data is not None and collection in {"transactions", "meta"}:
+            data = self._encryptor.decrypt_data(user_id, data)
+        return data
 
     def _set_doc(
         self,
@@ -85,7 +96,10 @@ class FirestoreStore:
         doc_id: str,
         data: dict[str, Any],
     ) -> None:
-        self._doc_ref(user_id, collection, doc_id).set(copy.deepcopy(data))
+        stored = copy.deepcopy(data)
+        if collection in {"transactions", "meta"}:
+            stored = self._encryptor.encrypt_data(user_id, stored)
+        self._doc_ref(user_id, collection, doc_id).set(stored)
 
     def _list_collection(
         self, user_id: str, collection: str
@@ -149,13 +163,26 @@ class FirestoreStore:
         safe_filename = redact_text(filename).text
         upload_id = upload_id or self.new_id("upload")
         records: list[dict[str, Any]] = []
+        seen: dict[str, int] = {}
         for txn in parsed.transactions:
+            signature = _canonical_statement_payload(user_id, txn)
+            occurrence = seen.get(signature, 0)
+            seen[signature] = occurrence + 1
+            record_id = (
+                "stmt_"
+                f"{statement_transaction_hash(user_id, txn, occurrence)}"
+            )
+            existing = self._get_doc(user_id, "transactions", record_id)
+            if existing is not None:
+                records.append(copy.deepcopy(existing))
+                continue
             record = InMemoryStore._record_from_parsed(
                 user_id,
                 txn,
                 source="statement",
                 source_file_id=upload_id,
                 source_filename=safe_filename,
+                record_id=record_id,
             )
             self._set_doc(user_id, "transactions", record["id"], record)
             records.append(copy.deepcopy(record))
@@ -300,7 +327,7 @@ class FirestoreStore:
         status: str | None = None,
     ) -> list[dict[str, Any]]:
         values = [
-            data
+            self._encryptor.decrypt_data(user_id, data)
             for _, data in self._list_collection(user_id, "transactions")
             if (source is None or data.get("source") == source)
             and (status is None or data.get("status") == status)
@@ -350,6 +377,12 @@ class FirestoreStore:
                 txn["reason"] = update["reason"]
             else:
                 txn.pop("reason", None)
+            if "anomaly_flags" in update:
+                txn["anomaly_flags"] = list(update.get("anomaly_flags") or [])
+            if "anomaly_status" in update:
+                txn["anomaly_status"] = normalize_anomaly_status(
+                    update.get("anomaly_status")
+                )
             self._set_doc(user_id, "transactions", txn_id, txn)
         meta = self._get_meta(user_id)
         meta["report"] = copy.deepcopy(report)

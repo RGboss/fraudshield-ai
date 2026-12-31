@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import JSONResponse
-from pydantic import ValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, ValidationError
 
 from . import __version__
-from .auth import AuthenticationError, authenticate_request
+from .auth import (
+    SESSION_COOKIE_NAME,
+    AuthenticationError,
+    AuthService,
+    authenticate_request,
+)
 from .config import Settings, settings
 from .parsing.models import (
     FileTooLargeError,
@@ -14,8 +21,11 @@ from .parsing.models import (
     PDFWrongPasswordError,
     StatementParseError,
     UnsupportedFileTypeError,
+    XLSXPasswordRequiredError,
+    XLSXWrongPasswordError,
 )
 from .analytics import summarize_analytics
+from .anomalies import analyze_transaction, compute_outlier_scores
 from .privacy import redact_text
 from .schemas import ConfirmRequest, InternalTransactionInput, ReconcileRequest
 from .service import (
@@ -31,12 +41,23 @@ from .store import InMemoryStore
 
 _PUBLIC_PATHS = {
     "/",
+    "/dashboard",
     "/health",
     "/docs",
     "/docs/oauth2-redirect",
     "/openapi.json",
     "/redoc",
+    "/auth/register",
+    "/auth/login",
+    "/auth/logout",
 }
+
+
+class _AuthCredentials(BaseModel):
+    email: str
+    password: str
+
+_DASHBOARD_HTML = Path(__file__).resolve().parent / "static" / "dashboard.html"
 
 
 _SYNC_SECRET_KINDS = {"otp", "pin", "cvv"}
@@ -116,9 +137,11 @@ def create_app(
         version=__version__,
         description="Local privacy-preserving statement parsing and reconciliation API.",
     )
+    auth_service = AuthService(active_settings)
     app.state.settings = active_settings
     app.state.store = active_store
     app.state.token_verifier = token_verifier
+    app.state.auth_service = auth_service
 
     def _auth_uid(request: Request) -> str | None:
         return getattr(request.state, "auth_uid", None)
@@ -144,24 +167,40 @@ def create_app(
     async def _auth_middleware(request: Request, call_next):
         if request.method == "OPTIONS" or request.url.path in _PUBLIC_PATHS:
             return await call_next(request)
+        authorization = request.headers.get("authorization")
+        session_token = request.cookies.get(SESSION_COOKIE_NAME)
+        uid: str | None = None
+        email: str | None = None
         try:
-            uid = authenticate_request(
-                request.headers.get("authorization"),
-                active_settings,
-                verifier=getattr(app.state, "token_verifier", token_verifier),
-            )
+            if authorization and active_settings.normalized_auth_mode == "firebase":
+                uid = authenticate_request(
+                    authorization,
+                    active_settings,
+                    verifier=getattr(app.state, "token_verifier", token_verifier),
+                )
+            if uid is None and session_token:
+                claims = auth_service.verify_session_token(session_token)
+                uid = str(claims["sub"])
+                email = claims.get("email")
+            if uid is None and active_settings.normalized_auth_mode == "firebase":
+                authenticate_request(
+                    authorization,
+                    active_settings,
+                    verifier=getattr(app.state, "token_verifier", token_verifier),
+                )
         except AuthenticationError as exc:
             return JSONResponse(
-                status_code=401,
+                status_code=exc.status_code,
                 content={
                     "detail": {
-                        "code": "unauthorized",
+                        "code": exc.code,
                         "message": exc.message,
                     }
                 },
                 headers={"WWW-Authenticate": "Bearer"},
             )
         request.state.auth_uid = uid
+        request.state.auth_email = email
         return await call_next(request)
 
     @app.exception_handler(FileTooLargeError)
@@ -203,6 +242,24 @@ def create_app(
             content={"detail": {"code": "pdf_page_limit_exceeded", "message": str(exc)}},
         )
 
+    @app.exception_handler(XLSXPasswordRequiredError)
+    async def _xlsx_password_required(
+        _: Request, exc: XLSXPasswordRequiredError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": {"code": "xlsx_password_required", "message": str(exc)}},
+        )
+
+    @app.exception_handler(XLSXWrongPasswordError)
+    async def _xlsx_wrong_password(
+        _: Request, exc: XLSXWrongPasswordError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": {"code": "xlsx_wrong_password", "message": str(exc)}},
+        )
+
     @app.exception_handler(StatementParseError)
     async def _parse_error(_: Request, exc: StatementParseError) -> JSONResponse:
         return JSONResponse(
@@ -223,6 +280,74 @@ def create_app(
             "status": "ok",
             "service": "fraudshield-ai-backend",
             "version": __version__,
+        }
+
+    def _set_session_cookie(response: JSONResponse, token: str) -> None:
+        response.set_cookie(
+            key=SESSION_COOKIE_NAME,
+            value=token,
+            max_age=active_settings.session_ttl_seconds,
+            httponly=True,
+            secure=active_settings.session_cookie_secure,
+            samesite="lax",
+            path="/",
+        )
+
+    @app.post("/auth/register")
+    async def auth_register(payload: _AuthCredentials) -> JSONResponse:
+        try:
+            user = auth_service.register(payload.email, payload.password)
+        except AuthenticationError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
+        token = auth_service.create_session_token(user)
+        response = JSONResponse({**user, "user": user})
+        _set_session_cookie(response, token)
+        return response
+
+    @app.post("/auth/login")
+    async def auth_login(payload: _AuthCredentials) -> JSONResponse:
+        try:
+            user = auth_service.authenticate(payload.email, payload.password)
+        except AuthenticationError as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
+        token = auth_service.create_session_token(user)
+        response = JSONResponse({**user, "user": user})
+        _set_session_cookie(response, token)
+        return response
+
+    @app.post("/auth/logout")
+    async def auth_logout() -> JSONResponse:
+        response = JSONResponse({"status": "logged_out"})
+        response.delete_cookie(
+            key=SESSION_COOKIE_NAME,
+            path="/",
+            httponly=True,
+            secure=active_settings.session_cookie_secure,
+            samesite="lax",
+        )
+        return response
+
+    @app.get("/auth/me")
+    async def auth_me(request: Request) -> dict:
+        uid = _auth_uid(request)
+        if not uid:
+            raise HTTPException(
+                status_code=401,
+                detail={"code": "unauthorized", "message": "not authenticated"},
+            )
+        user = auth_service.get_user(uid)
+        if user is not None:
+            return user
+        return {
+            "id": uid,
+            "user_id": uid,
+            "email": getattr(request.state, "auth_email", None),
         }
 
     @app.post("/statements/upload")
@@ -446,7 +571,23 @@ def create_app(
             raise HTTPException(
                 status_code=422, detail="source must be 'statement' or 'ledger'"
             )
+        all_items = active_store.get_transactions(user_id)
         items = active_store.get_transactions(user_id, source=source, status=status)
+        outlier_map, outlier_method = compute_outlier_scores(all_items)
+        for item in items:
+            analysis = analyze_transaction(
+                item,
+                all_items,
+                outlier_scores=outlier_map,
+                outlier_method=outlier_method,
+            )
+            item["anomaly_flags"] = analysis["flags"]
+            item["anomaly_status"] = analysis["status"]
+            item["anomaly_flag_details"] = analysis["details"]
+            item["risk_level"] = analysis["risk_level"]
+            item["anomaly_score"] = analysis["anomaly_score"]
+            item["outlier_score"] = analysis["outlier_score"]
+            item["outlier_method"] = analysis["outlier_method"]
         report = active_store.get_report(user_id)
         return {
             "user_id": user_id,
@@ -499,6 +640,12 @@ def create_app(
         deleted = active_store.delete_user_data(resolved_user)
         return {"status": "deleted", "user_id": resolved_user, **deleted}
 
+    @app.get("/dashboard", include_in_schema=False)
+    async def dashboard() -> FileResponse:
+        if not _DASHBOARD_HTML.is_file():
+            raise HTTPException(status_code=404, detail="dashboard not found")
+        return FileResponse(_DASHBOARD_HTML, media_type="text/html")
+
     @app.get("/")
     async def root() -> dict:
         return {
@@ -506,6 +653,7 @@ def create_app(
             "version": __version__,
             "docs": "/docs",
             "health": "/health",
+            "dashboard": "/dashboard",
         }
 
     return app

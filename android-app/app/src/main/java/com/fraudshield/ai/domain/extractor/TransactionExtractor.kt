@@ -10,10 +10,17 @@ data class ExtractedTransaction(
     val status: String,
     val lifecycle: String,
     val anomalyStatus: String,
+    val merchant: String? = null,
+    val category: String? = null,
 )
 
 object TransactionExtractor {
     private val amountRegex = Regex("(?:Rs\\.?|INR|₹)\\s*([\\d,]+(?:\\.\\d{1,2})?)", RegexOption.IGNORE_CASE)
+    private val merchantRegex = Regex(
+        "(?i)\\b(?:at|to|towards|from)\\s+([A-Za-z0-9][A-Za-z0-9&._' -]{1,40}?)" +
+            "(?=\\s+(?:on|for|via|using|with|ref|reference|upi|card|a/c|acct|account|txn|transaction|id)\\b|[.,;:!?]|$)",
+    )
+
     fun extract(text: String, sourceRecordId: String): ExtractedTransaction? {
         val m = amountRegex.find(text) ?: return null
         val raw = m.groupValues[1].replace(",", "")
@@ -27,7 +34,35 @@ object TransactionExtractor {
         val txnId = "txn_$sourceRecordId"
         val groupId = "grp_$sourceRecordId"
         val idem = "idem_${sourceRecordId}_$paise"
-        return ExtractedTransaction(sourceRecordId, txnId, groupId, idem, paise, "INR", status, lifecycle, anomaly)
+        val merchant = extractMerchant(text)
+        val category = CategoryClassifier.classify(merchant, text, "debit")
+        return ExtractedTransaction(
+            sourceRecordId = sourceRecordId,
+            transactionId = txnId,
+            reconciliationGroupId = groupId,
+            idempotencyKey = idem,
+            amountPaise = paise,
+            currency = "INR",
+            status = status,
+            lifecycle = lifecycle,
+            anomalyStatus = anomaly,
+            merchant = merchant,
+            category = category,
+        )
+    }
+
+    private fun extractMerchant(text: String): String? {
+        val match = merchantRegex.find(text) ?: return null
+        val candidate = match.groupValues[1]
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .trim('.', ',', ';', ':', '!', '?')
+        if (candidate.length < 2) return null
+        val lower = candidate.lowercase()
+        if (lower in setOf("the", "a", "an", "your", "my", "account", "bank", "card", "merchant")) {
+            return candidate
+        }
+        return candidate.take(40)
     }
 
     private fun detectLifecycle(text: String, status: String): String = when {

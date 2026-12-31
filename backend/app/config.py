@@ -31,6 +31,13 @@ def _str_env(name: str, default: str) -> str:
     return raw.strip()
 
 
+def _bool_env(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 @dataclass(frozen=True)
 class Settings:
     max_upload_bytes: int = 10 * 1024 * 1024
@@ -44,6 +51,9 @@ class Settings:
     storage_backend: str = "sqlite"
     sqlite_path: str = ""
     firebase_project_id: str | None = None
+    session_secret: str = ""
+    session_ttl_seconds: int = 60 * 60 * 24 * 7
+    session_cookie_secure: bool = True
 
     @property
     def normalized_auth_mode(self) -> str:
@@ -80,6 +90,13 @@ class Settings:
             storage_backend=_str_env("STORAGE_BACKEND", "sqlite").lower(),
             sqlite_path=_str_env("SQLITE_PATH", ""),
             firebase_project_id=project_id or None,
+            session_secret=_str_env("SESSION_SECRET", ""),
+            session_ttl_seconds=_int_env(
+                "SESSION_TTL_SECONDS", cls.session_ttl_seconds
+            ),
+            session_cookie_secure=_bool_env(
+                "SESSION_COOKIE_SECURE", cls.session_cookie_secure
+            ),
         )
 
 

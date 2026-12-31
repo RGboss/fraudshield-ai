@@ -16,6 +16,7 @@ from .parsing.models import (
     ParsedStatement,
 )
 from .parsing.pdf_parser import parse_pdf_statement
+from .parsing.xlsx_parser import parse_xlsx_statement
 from .reconciliation import MatchOptions, reconcile_transactions
 from .store import InMemoryStore
 
@@ -42,6 +43,7 @@ def parse_statement_upload(
     lower = (filename or "").lower()
     mime = (content_type or "").lower().split(";")[0].strip()
     is_pdf = lower.endswith(".pdf") or mime == "application/pdf" or data.lstrip().startswith(b"%PDF")
+    is_xlsx = lower.endswith(".xlsx") or mime == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     is_csv = (
         lower.endswith(".csv")
         or mime in {"text/csv", "application/csv", "application/vnd.ms-excel", "text/plain"}
@@ -50,9 +52,11 @@ def parse_statement_upload(
         return parse_pdf_statement(
             data, password=password, max_pages=settings.max_pdf_pages
         )
+    if is_xlsx:
+        return parse_xlsx_statement(data, password=password)
     if is_csv:
         return parse_csv_statement(data)
-    raise UnsupportedFileTypeError("only CSV and PDF statement files are supported")
+    raise UnsupportedFileTypeError("only CSV, XLSX and PDF statement files are supported")
 
 
 def resolve_options(
@@ -133,6 +137,11 @@ def explain_transaction_record(
         "anomaly_flags": analysis["flags"],
         "anomaly_flag_details": analysis["details"],
         "risk_level": analysis["risk_level"],
+        "anomaly_score": analysis.get("anomaly_score", 0.0),
+        "risk_score": analysis.get("risk_score", 0.0),
+        "score": analysis.get("score", 0.0),
+        "outlier_score": analysis.get("outlier_score", 0.0),
+        "outlier_method": analysis.get("outlier_method"),
         "explanation": explanation,
         "source": "gemini" if used_gemini else "template",
         "explanation_source": "gemini" if used_gemini else "deterministic_template",

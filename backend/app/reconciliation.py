@@ -5,6 +5,7 @@ from datetime import date
 from difflib import SequenceMatcher
 from typing import Any
 
+from .anomalies import is_failed_transaction, parse_anomaly_tokens
 from .parsing.common import normalize_merchant, normalize_reference
 from .parsing.normalize import parse_date
 
@@ -38,6 +39,28 @@ class ReconcileOutcome:
 
 def _txn_date(txn: dict[str, Any]) -> date:
     return parse_date(txn["date"])
+
+
+def _is_debit(txn: dict[str, Any]) -> bool:
+    direction = str(txn.get("direction") or "").strip().lower()
+    if direction:
+        return direction == "debit"
+    return int(txn.get("amount_paise") or 0) < 0
+
+
+def _mark_ghost_flag(
+    updates: dict[str, dict[str, Any]], txn: dict[str, Any]
+) -> None:
+    existing = parse_anomaly_tokens(txn.get("anomaly_status"))
+    if txn.get("anomaly_flags"):
+        for token in parse_anomaly_tokens(txn.get("anomaly_flags")):
+            if token not in existing:
+                existing.append(token)
+    if "GHOST_DEBIT" not in {token.split(":", 1)[0].upper() for token in existing}:
+        existing.append("GHOST_DEBIT")
+    update = updates.setdefault(txn["id"], {})
+    update["anomaly_flags"] = existing
+    update["anomaly_status"] = ",".join(existing) if existing else "NONE"
 
 
 def _has_refund_keyword(txn: dict[str, Any]) -> bool:
@@ -727,6 +750,59 @@ def reconcile_transactions(
         unmatched_ledgers.append(_public_transaction(ledger, updates[txn_id]))
 
     ambiguous_list = list(ambiguous_groups.values())
+
+    ghost_debits: list[dict[str, Any]] = []
+    ghost_keys: set[tuple[str, str | None, str]] = set()
+
+    def _add_ghost(
+        statement: dict[str, Any],
+        ledger_id: str | None,
+        reason: str,
+    ) -> None:
+        key = (statement["id"], ledger_id, reason)
+        if key in ghost_keys:
+            return
+        ghost_keys.add(key)
+        ghost_debits.append(
+            {
+                "transaction_id": statement["id"],
+                "statement_transaction_id": statement["id"],
+                "ledger_transaction_id": ledger_id,
+                "source": statement.get("source"),
+                "reason": reason,
+                "flag": "GHOST_DEBIT",
+                "date": statement.get("date"),
+                "amount_paise": statement.get("amount_paise"),
+                "merchant": statement.get("merchant"),
+                "reference": statement.get("reference"),
+            }
+        )
+        _mark_ghost_flag(updates, statement)
+        if ledger_id and ledger_id in all_by_id:
+            _mark_ghost_flag(updates, all_by_id[ledger_id])
+
+    for statement in statements:
+        if not _is_debit(statement):
+            continue
+        if is_failed_transaction(statement):
+            continue
+        statement_id = statement["id"]
+        if statement_id in duplicate_ids or statement_id in matched_statement_ids:
+            continue
+        if statement_id in ambiguous_statement_ids or statement_id in reversal_map:
+            continue
+        _add_ghost(statement, None, "statement_debit_without_notification")
+
+    for match in exact_matches + fuzzy_matches + manual_matches:
+        statement = all_by_id.get(match["statement_transaction_id"])
+        ledger = all_by_id.get(match["ledger_transaction_id"])
+        if statement is None or ledger is None:
+            continue
+        if not _is_debit(statement) or is_failed_transaction(statement):
+            continue
+        if is_failed_transaction(ledger):
+            _add_ghost(statement, ledger["id"], "failed_notification_settled")
+
     summary = {
         "statement_total": len(statements),
         "ledger_total": len(ledgers),
@@ -738,6 +814,8 @@ def reconcile_transactions(
         "reversals": len(reversals),
         "unmatched_statement": len(unmatched_statements),
         "unmatched_ledger": len(unmatched_ledgers),
+        "ghost_debits": len(ghost_debits),
+        "reconciliation_gaps": len(ghost_debits),
     }
 
     report = {
@@ -749,6 +827,8 @@ def reconcile_transactions(
         "ambiguous": ambiguous_list,
         "duplicates": duplicates,
         "reversals": reversals,
+        "ghost_debits": ghost_debits,
+        "reconciliation_gaps": ghost_debits,
         "unmatched_statement": unmatched_statements,
         "unmatched_ledger": unmatched_ledgers,
     }

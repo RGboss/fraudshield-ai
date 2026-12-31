@@ -20,23 +20,30 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -57,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,12 +72,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import com.fraudshield.ai.data.AuthRepository
 import com.fraudshield.ai.data.NotificationRepository
 import com.fraudshield.ai.data.SyncRepository
 import com.fraudshield.ai.data.db.FraudShieldDatabase
 import com.fraudshield.ai.data.remote.BackendClient
 import com.fraudshield.ai.data.settings.SyncPreferences
 import com.fraudshield.ai.data.settings.SyncSettings
+import com.fraudshield.ai.sync.SyncScheduler
 import com.fraudshield.ai.ui.theme.CardElevated
 import com.fraudshield.ai.ui.theme.CardSurface
 import com.fraudshield.ai.ui.theme.Coral
@@ -93,10 +103,19 @@ fun SyncSettingsScreen(modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     val db = remember(appContext) { FraudShieldDatabase.getInstance(appContext) }
     val preferences = remember(appContext) { SyncPreferences(appContext) }
-    val repository = remember(db) {
+    val backendClient = remember(preferences) {
+        BackendClient(sessionTokenStore = preferences)
+    }
+    val repository = remember(db, backendClient) {
         SyncRepository(
             db = db,
-            api = BackendClient().api,
+            api = backendClient.api,
+        )
+    }
+    val authRepository = remember(backendClient, preferences) {
+        AuthRepository(
+            api = backendClient.api,
+            preferences = preferences,
         )
     }
     val notificationRepository = remember(db) { NotificationRepository(db) }
@@ -107,6 +126,13 @@ fun SyncSettingsScreen(modifier: Modifier = Modifier) {
     var message by remember { mutableStateOf("Local backend: http://127.0.0.1:8005") }
     var pdfPassword by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
+    var authEmail by remember { mutableStateOf("") }
+    var authPassword by remember { mutableStateOf("") }
+    var authError by remember { mutableStateOf<String?>(null) }
+    var showAuthPassword by remember { mutableStateOf(false) }
+    var uploadInProgress by remember { mutableStateOf(false) }
+    var uploadStatus by remember { mutableStateOf<String?>(null) }
+    var uploadFailed by remember { mutableStateOf(false) }
 
     fun runTask(task: suspend () -> String) {
         if (busy) return
@@ -122,29 +148,95 @@ fun SyncSettingsScreen(modifier: Modifier = Modifier) {
         }
     }
 
+    fun submitAuth(createAccount: Boolean) {
+        if (busy) return
+        val email = authEmail.trim()
+        val password = authPassword
+        val validationError = when {
+            email.isBlank() -> "Enter your email address."
+            !email.contains("@") -> "Enter a valid email address."
+            password.isBlank() -> "Enter your password."
+            createAccount && password.length < 8 -> "Password must be at least 8 characters."
+            else -> null
+        }
+        if (validationError != null) {
+            authError = validationError
+            message = "Error: $validationError"
+            return
+        }
+        authError = null
+        busy = true
+        scope.launch {
+            try {
+                val account = if (createAccount) {
+                    authRepository.createAccount(email, password).getOrThrow()
+                } else {
+                    authRepository.signIn(email, password).getOrThrow()
+                }
+                authPassword = ""
+                authError = null
+                SyncScheduler.scheduleDeferred(appContext, delayMinutes = 0, replace = true)
+                message = if (createAccount) {
+                    "Account created. Signed in as ${account.email} · Cloud-first sync active"
+                } else {
+                    "Signed in as ${account.email} · Cloud-first sync active"
+                }
+            } catch (error: Exception) {
+                val failure = error.message ?: "Authentication failed"
+                authError = failure
+                message = "Error: $failure"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        runTask {
-            val current = preferences.getSettings()
-            if (!current.cloudSyncEnabled) {
-                return@runTask "Enable the explicit sync opt-in before uploading."
+        if (uri == null || busy) return@rememberLauncherForActivityResult
+        busy = true
+        uploadInProgress = true
+        uploadFailed = false
+        uploadStatus = "Preparing upload…"
+        scope.launch {
+            try {
+                val current = preferences.getSettings()
+                if (!current.isSignedIn) {
+                    error("Sign in to your Cloud Sync account before uploading.")
+                }
+                if (!current.cloudSyncEnabled) {
+                    error("Enable the explicit sync opt-in before uploading.")
+                }
+                uploadStatus = "Reading selected file…"
+                val (name, mime, bytes) = withContext(Dispatchers.IO) {
+                    readDocument(appContext, uri)
+                }
+                uploadStatus = "Uploading $name (${formatFileSize(bytes.size)})…"
+                val result = repository.uploadStatement(
+                    userId = current.userId,
+                    fileName = name,
+                    mimeType = mime,
+                    bytes = bytes,
+                    password = pdfPassword.ifBlank { null },
+                ).getOrThrow()
+                pdfPassword = ""
+                val label = result.filename ?: name
+                val type = result.fileType?.uppercase() ?: "STATEMENT"
+                val summary = "Uploaded $label ($type): ${result.transactionCount} transactions parsed" +
+                    if (result.syncedCount > 0) " · ${result.syncedCount} loaded into dashboard" else ""
+                uploadStatus = summary
+                message = summary
+                SyncScheduler.scheduleDeferred(appContext)
+            } catch (error: Exception) {
+                val failure = "Error: ${error.message ?: "unknown error"}"
+                uploadFailed = true
+                uploadStatus = failure
+                message = failure
+            } finally {
+                uploadInProgress = false
+                busy = false
             }
-            val (name, mime, bytes) = withContext(Dispatchers.IO) {
-                readDocument(appContext, uri)
-            }
-            val result = repository.uploadStatement(
-                userId = current.userId,
-                fileName = name,
-                mimeType = mime,
-                bytes = bytes,
-                password = pdfPassword.ifBlank { null },
-            ).getOrThrow()
-            pdfPassword = ""
-            val label = result.filename ?: name
-            val type = result.fileType?.uppercase() ?: "STATEMENT"
-            "Uploaded $label ($type): ${result.transactionCount} transactions parsed"
         }
     }
 
@@ -251,7 +343,7 @@ fun SyncSettingsScreen(modifier: Modifier = Modifier) {
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Explicit opt-in. Off by default; nothing leaves the device until enabled.",
+                        text = "Cloud-first when signed in. Room keeps a local cache for offline and pending records.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                     )
@@ -263,10 +355,13 @@ fun SyncSettingsScreen(modifier: Modifier = Modifier) {
                     onCheckedChange = { enabled ->
                         scope.launch {
                             preferences.setCloudSyncEnabled(enabled)
+                            if (enabled && settings.isSignedIn) {
+                                SyncScheduler.scheduleDeferred(appContext, delayMinutes = 0, replace = true)
+                            }
                             message = if (enabled) {
-                                "Sync opt-in enabled for user ${settings.userId}"
+                                "Cloud sync enabled for user ${settings.userId}"
                             } else {
-                                "Sync opt-in disabled"
+                                "Cloud sync paused; local cache remains available"
                             }
                         }
                     },
@@ -300,6 +395,196 @@ fun SyncSettingsScreen(modifier: Modifier = Modifier) {
         }
 
         GlowCard(
+            accent = if (settings.isSignedIn) Emerald else ElectricIndigo,
+            contentPadding = PaddingValues(18.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconOrb(
+                    icon = if (settings.isSignedIn) {
+                        Icons.Rounded.VerifiedUser
+                    } else {
+                        Icons.Rounded.Mail
+                    },
+                    accent = if (settings.isSignedIn) Emerald else ElectricIndigo,
+                    size = 44.dp,
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Cloud Sync Account",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = if (settings.isSignedIn) {
+                            "Your Cloud Sync session is active on this device."
+                        } else {
+                            "Sign in or create an account with your email and password."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            if (settings.isSignedIn) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    StatusBadge(text = "Signed in", color = Emerald)
+                    Text(
+                        text = settings.signedInEmail ?: settings.userId,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Scope: ${settings.userId}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                OutlineButton(
+                    text = "Sign Out",
+                    icon = Icons.AutoMirrored.Rounded.Logout,
+                    accent = Coral,
+                    enabled = !busy,
+                    onClick = {
+                        runTask {
+                            authRepository.signOut().getOrThrow()
+                            authEmail = ""
+                            authPassword = ""
+                            "Signed out of Cloud Sync"
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                OutlinedTextField(
+                    value = authEmail,
+                    onValueChange = {
+                        authEmail = it
+                        authError = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Email") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Mail,
+                            contentDescription = null,
+                        )
+                    },
+                    singleLine = true,
+                    enabled = !busy,
+                    shape = TextFieldShape,
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    colors = settingsTextFieldColors(),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = authPassword,
+                    onValueChange = {
+                        authPassword = it
+                        authError = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Password") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                        )
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { showAuthPassword = !showAuthPassword }) {
+                            Icon(
+                                imageVector = if (showAuthPassword) {
+                                    Icons.Rounded.VisibilityOff
+                                } else {
+                                    Icons.Rounded.Visibility
+                                },
+                                contentDescription = if (showAuthPassword) {
+                                    "Hide password"
+                                } else {
+                                    "Show password"
+                                },
+                            )
+                        }
+                    },
+                    singleLine = true,
+                    enabled = !busy,
+                    shape = TextFieldShape,
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = if (showAuthPassword) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                    colors = settingsTextFieldColors(),
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                if (authError != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = Coral,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = authError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Coral,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                PrimaryButton(
+                    text = if (busy) "Working…" else "Sign In",
+                    icon = Icons.AutoMirrored.Rounded.Login,
+                    accent = Emerald,
+                    enabled = !busy,
+                    onClick = { submitAuth(createAccount = false) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                OutlineButton(
+                    text = "Create Account",
+                    icon = Icons.Rounded.PersonAdd,
+                    accent = ElectricIndigo,
+                    enabled = !busy,
+                    onClick = { submitAuth(createAccount = true) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Text(
+                    text = "Create a new account or sign in. Passwords must be at least 8 characters; " +
+                        "disposable or temporary email domains are rejected by the server. " +
+                        "Your session cookie is encrypted with Android Keystore.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted,
+                )
+            }
+        }
+
+        GlowCard(
             accent = CyberCyan,
             contentPadding = PaddingValues(18.dp),
         ) {
@@ -319,7 +604,7 @@ fun SyncSettingsScreen(modifier: Modifier = Modifier) {
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Upload a CSV or password-protected PDF statement for local parsing.",
+                        text = "Upload a CSV, XLSX or password-protected PDF statement for local parsing.",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
                     )
@@ -330,7 +615,7 @@ fun SyncSettingsScreen(modifier: Modifier = Modifier) {
                 value = pdfPassword,
                 onValueChange = { pdfPassword = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("PDF password (optional)") },
+                label = { Text("Enter password if file is password-protected (optional)") },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
@@ -358,38 +643,70 @@ fun SyncSettingsScreen(modifier: Modifier = Modifier) {
                 } else {
                     PasswordVisualTransformation()
                 },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = TextPrimary,
-                    unfocusedTextColor = TextPrimary,
-                    disabledTextColor = TextMuted,
-                    cursorColor = CyberCyan,
-                    focusedContainerColor = CardSurface,
-                    unfocusedContainerColor = CardSurface,
-                    disabledContainerColor = CardSurface,
-                    focusedBorderColor = CyberCyan,
-                    unfocusedBorderColor = OutlineDark,
-                    disabledBorderColor = OutlineDark,
-                    focusedLabelColor = CyberCyan,
-                    unfocusedLabelColor = TextMuted,
-                    disabledLabelColor = TextMuted,
-                    focusedLeadingIconColor = TextMuted,
-                    unfocusedLeadingIconColor = TextMuted,
-                    disabledLeadingIconColor = TextMuted,
-                    focusedTrailingIconColor = TextMuted,
-                    unfocusedTrailingIconColor = TextMuted,
-                    disabledTrailingIconColor = TextMuted,
-                ),
+                colors = settingsTextFieldColors(),
             )
             Spacer(modifier = Modifier.height(10.dp))
             PrimaryButton(
-                text = "Upload CSV / PDF Statement",
+                text = if (uploadInProgress) "Uploading…" else "Upload CSV / XLSX / PDF Statement",
                 icon = Icons.Rounded.CloudUpload,
                 accent = CyberCyan,
-                enabled = settings.cloudSyncEnabled && !busy,
-                onClick = { filePicker.launch(arrayOf("*/*")) },
+                enabled = settings.cloudSyncEnabled && settings.isSignedIn && !busy,
+                onClick = {
+                    filePicker.launch(
+                        arrayOf(
+                            "text/csv",
+                            "application/csv",
+                            "application/pdf",
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            "application/vnd.ms-excel",
+                        )
+                    )
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (!settings.cloudSyncEnabled) {
+            if (uploadInProgress) {
+                Spacer(modifier = Modifier.height(12.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = CyberCyan,
+                    trackColor = CardElevated,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = uploadStatus ?: "Uploading statement…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CyberCyan,
+                )
+            } else if (uploadStatus != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (uploadFailed) {
+                            Icons.Rounded.ErrorOutline
+                        } else {
+                            Icons.Rounded.Info
+                        },
+                        contentDescription = null,
+                        tint = if (uploadFailed) Coral else Emerald,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = uploadStatus.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (uploadFailed) Coral else Emerald,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            if (!settings.isSignedIn) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Sign in to your Cloud Sync account to upload statements.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted,
+                )
+            } else if (!settings.cloudSyncEnabled) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "Enable Cloud Sync opt-in to upload statements.",
@@ -430,16 +747,21 @@ fun SyncSettingsScreen(modifier: Modifier = Modifier) {
                 text = "Sync Now",
                 icon = Icons.Rounded.Sync,
                 accent = ElectricIndigo,
-                enabled = settings.cloudSyncEnabled && !busy,
+                enabled = settings.cloudSyncEnabled && settings.isSignedIn && !busy,
                 onClick = {
                     runTask {
                         val current = preferences.getSettings()
+                        if (!current.isSignedIn) {
+                            return@runTask "Sign in to your Cloud Sync account first."
+                        }
                         if (!current.cloudSyncEnabled) {
                             return@runTask "Enable the explicit sync opt-in first."
                         }
                         val result = repository.syncTransactions(current.userId).getOrThrow()
+                        SyncScheduler.scheduleDeferred(appContext)
                         "Synced ${result.received} transactions: " +
-                            "${result.inserted} inserted, ${result.duplicates} already synced"
+                            "${result.inserted} inserted, ${result.duplicates} already synced" +
+                            " · ${result.fetched} loaded from server"
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -449,10 +771,13 @@ fun SyncSettingsScreen(modifier: Modifier = Modifier) {
                 text = "Delete Cloud Data",
                 icon = Icons.Rounded.DeleteOutline,
                 accent = Coral,
-                enabled = !busy,
+                enabled = settings.isSignedIn && !busy,
                 onClick = {
                     runTask {
                         val current = preferences.getSettings()
+                        if (!current.isSignedIn) {
+                            return@runTask "Sign in to your Cloud Sync account first."
+                        }
                         val result = repository.deleteCloudData(current.userId).getOrThrow()
                         "Cloud data deleted for ${current.userId}: " +
                             "${result.transactionsDeleted} transactions, " +
@@ -552,10 +877,42 @@ private fun readDocument(
     }
     val mime = context.contentResolver.getType(uri) ?: when {
         name.endsWith(".pdf", ignoreCase = true) -> "application/pdf"
+        name.endsWith(".xlsx", ignoreCase = true) ->
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         name.endsWith(".csv", ignoreCase = true) -> "text/csv"
         else -> "application/octet-stream"
     }
     val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
         ?: error("Unable to read selected file")
     return Triple(name, mime, bytes)
+}
+
+
+@Composable
+private fun settingsTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = TextPrimary,
+    unfocusedTextColor = TextPrimary,
+    disabledTextColor = TextMuted,
+    cursorColor = CyberCyan,
+    focusedContainerColor = CardSurface,
+    unfocusedContainerColor = CardSurface,
+    disabledContainerColor = CardSurface,
+    focusedBorderColor = CyberCyan,
+    unfocusedBorderColor = OutlineDark,
+    disabledBorderColor = OutlineDark,
+    focusedLabelColor = CyberCyan,
+    unfocusedLabelColor = TextMuted,
+    disabledLabelColor = TextMuted,
+    focusedLeadingIconColor = TextMuted,
+    unfocusedLeadingIconColor = TextMuted,
+    disabledLeadingIconColor = TextMuted,
+    focusedTrailingIconColor = TextMuted,
+    unfocusedTrailingIconColor = TextMuted,
+    disabledTrailingIconColor = TextMuted,
+)
+
+private fun formatFileSize(bytes: Int): String = when {
+    bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    bytes >= 1024 -> "%.1f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
 }

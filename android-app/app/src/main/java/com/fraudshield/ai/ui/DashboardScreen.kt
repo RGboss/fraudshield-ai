@@ -52,6 +52,7 @@ import com.fraudshield.ai.ui.theme.TextSecondary
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 @Composable
 fun DashboardScreen(
@@ -62,7 +63,7 @@ fun DashboardScreen(
     modifier: Modifier = Modifier,
 ) {
     val suspicious = transactions.filter { it.isSuspicious() }
-    val debitTotal = transactions.filter { !it.isCredit() }.sumOf { it.amountPaise }
+    val debitTotal = transactions.filter { !it.isCredit() }.sumOf { abs(it.amountPaise) }
     val creditTotal = transactions.filter { it.isCredit() }.sumOf { it.amountPaise }
     val accent = if (suspicious.isEmpty()) Emerald else Coral
 

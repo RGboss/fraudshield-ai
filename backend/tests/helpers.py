@@ -5,6 +5,7 @@ import io
 from typing import Iterable
 
 import pymupdf
+from openpyxl import Workbook
 
 
 def make_csv_bytes(rows: Iterable[Iterable[object]], header: list[str]) -> bytes:
@@ -73,3 +74,23 @@ STANDARD_PDF_LINES = [
     "02-Apr-2025 | NEFT/ACME CORP/SALARY | - | 2.5 lakhs | 2,60,000.00 | RRN998877665",
     "03/04/2025 | UPI/999/AMAZON PAY REFUND | 500.00 | - | 2,59,500.00 | UTR000111222",
 ]
+
+
+def make_xlsx_bytes(
+    rows: Iterable[Iterable[object]], *, password: str | None = None
+) -> bytes:
+    workbook = Workbook()
+    sheet = workbook.active
+    for row in rows:
+        sheet.append(list(row))
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    plain = buffer.getvalue()
+    if not password:
+        return plain
+    import msoffcrypto
+
+    encrypted = io.BytesIO()
+    office_file = msoffcrypto.OfficeFile(io.BytesIO(plain))
+    office_file.encrypt(password, encrypted)
+    return encrypted.getvalue()
